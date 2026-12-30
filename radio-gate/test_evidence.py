@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
-from probe_nl80211 import parse_iw, FREQ
+from probe_nl80211 import (parse_iw, FREQ, build_action_psf, build_qos_data,
+                           AWDL_BSSID, BCAST_MAC)
 from rf_counts import counts, BSSID
 from evidence import summarize
 
@@ -79,6 +80,41 @@ class GateTools(unittest.TestCase):
             proc = run("./"+tool, "--dry-run")
             self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotEqual(run("./probe_nl80211.py", "--mode", "action", "--dry-run").returncode, 0)
+
+    def test_awdl_frames(self):
+        action = build_action_psf(CAM, seq_num=0x123, ts=0x11223344)
+        self.assertEqual(action[:2], b"\xd0\x00")
+        self.assertEqual(action[4:10], BCAST_MAC)
+        self.assertEqual(action[10:16], CAM)
+        self.assertEqual(action[16:22], AWDL_BSSID)
+        self.assertEqual(action[22:24], struct.pack("<H", (0x0123 & 0xFFF) << 4))
+        self.assertEqual(action[24:28], bytes.fromhex("7f0017f2"))
+        self.assertEqual(action[32:36], struct.pack("<I", 0x11223344))
+        self.assertEqual(action, build_action_psf(CAM, seq_num=0x123, ts=0x11223344))
+        data = build_qos_data(CAM, PEER, seq_num=5)
+        self.assertEqual(data[:2], b"\x88\x00")
+        self.assertEqual(data[4:10], PEER)
+        self.assertEqual(data[10:16], CAM)
+        self.assertEqual(data[16:22], AWDL_BSSID)
+        self.assertEqual(data[24:26], b"\x00\x00")
+        self.assertEqual(data[26:34], bytes.fromhex("aaaa030017f20800"))
+        self.assertGreater(len(data), 64)
+
+    def test_tx_confirmation_gate(self):
+        refused = run("./probe_nl80211.py", "--mode", "action", "--dry-run", "--tx-confirm", "--freqs", "2412")
+        self.assertNotEqual(refused.returncode, 0)
+        bad_count = run("./probe_nl80211.py", "--mode", "data", "--dry-run", "--tx-confirm", "--count", "0")
+        self.assertNotEqual(bad_count.returncode, 0)
+        bad_mac = run("./probe_nl80211.py", "--mode", "data", "--dry-run", "--tx-confirm", "--dst", "zz")
+        self.assertNotEqual(bad_mac.returncode, 0)
+        for mode in ("action", "data"):
+            ok = run("./probe_nl80211.py", "--mode", mode, "--dry-run", "--tx-confirm")
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            plan = json.loads(ok.stdout)
+            self.assertTrue(plan["dry_run"])
+            self.assertEqual(plan["mode"], mode)
+            self.assertTrue(plan["frame_lengths"])
+            self.assertNotIn(CAM.hex(":"), ok.stdout)
 
     def test_rollback(self):
         for raw in (0, 1):

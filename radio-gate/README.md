@@ -1,6 +1,6 @@
 # Gate 0b / 1a / 1b 无线验证
 
-当前已做离线测试。没有真机驱动切换或独立空口实测。程序不发射无线测试帧，不改变信道。以下预演不需要设备。
+当前已做离线测试。没有真机驱动切换或独立空口实测。程序默认不发射无线测试帧，不改变信道。以下预演不需要设备。
 
 ```sh
 python3 -B radio-gate/probe_nl80211.py --mode list --dry-run
@@ -11,7 +11,9 @@ python3 -B -m unittest discover -s radio-gate -p 'test_*.py' -v
 
 ## 本地能力
 
-`probe_nl80211.py --mode list` 只调用本机 iw，选项 `--iface wlan0` 限定对应的 phy，`--sample 文件` 读取已脱敏的 iw phy 文本。只输出模式白名单和 2437、5220、5745 MHz 的限制。缺少信道或未显示限制均不能推断允许发射。action 和 data 发射模式未实现，传入会报错。
+`probe_nl80211.py --mode list` 只调用本机 iw，选项 `--iface wlan0` 限定对应的 phy，`--sample 文件` 读取已脱敏的 iw phy 文本。只输出模式白名单和 2437、5220、5745 MHz 的限制。缺少信道或未显示限制均不能推断允许发射。
+
+`--mode action` / `--mode data` 构造 Apple `00:17:f2` AWDL PSF Action 帧（`fc=0x00d0`）与无关联 `0x0088` QoS Data 帧，经 `NL80211_CMD_FRAME` 发送（`--iface` 必填，频率仅允许 2437、5220、5745，`--count` 限 1–100）。没有 `--tx-confirm` 一律拒绝；`--dry-run --tx-confirm` 只输出帧长等计划信息（不含 MAC），不触碰设备。实际发送前必须确认本机接口非原厂无线业务占用，只看计数器不能判定 GO/NO-GO。帧布局与 nl80211 流程参考 [Th0rgal/qualcomm-airdrop](https://github.com/Th0rgal/qualcomm-airdrop) 的 `scripts/gate0/nl80211_safe_probe.py`（MIT，Copyright (c) 2026 Thomas Marchand），已改为固定信道白名单、强制确认与脱敏输出。
 
 ## 临时模块验证
 
