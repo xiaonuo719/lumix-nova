@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Nova · 接收原片</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101516;color:#edf3ef;font:16px system-ui}main{margin:auto;max-width:620px;padding:6vh 22px 30px}header{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#92dcca;letter-spacing:2px}strong{color:white;font-size:19px;letter-spacing:5px}h1{font-size:28px;margin:35px 0 10px}p{color:#b4c2be;font-size:14px;line-height:1.7}input,button,a{font:inherit;padding:16px;border-radius:12px;display:block;width:100%;margin:12px 0;text-align:center}input{border:1px solid #586664;background:#222929;color:white;letter-spacing:3px}button,a{border:0;font-weight:bold;color:#102822;background:#86ebc9;text-decoration:none;cursor:pointer}img{max-height:58vh;object-fit:contain;display:block;width:100%;background:#080c0c;border-radius:10px}[hidden]{display:none}
+</style>
+<main><header><strong>NOVA</strong> 本地传输</header>
+<h1 id="title">接收原片</h1><p id="status" role="status">输入发送方提供的取片码。</p>
+<form><input type="password" inputmode="numeric" autocomplete="off" aria-label="取片码" placeholder="取片码" required><button>接收 JPEG</button></form>
+<section hidden><img alt="原片"><p>在 iPhone 上长按照片，选择「存储到照片」。要保留原始文件，请下载到「文件」。</p><a>下载原始 JPEG</a></section>
+</main>
+<script>
+const q=s=>document.querySelector(s), field=q('input'), form=q('form'), statusLine=q('#status');
+form.onsubmit=async e=>{
+ e.preventDefault(); q('button').disabled=true;
+ statusLine.textContent='正在接收原始 JPEG…';
+ try{
+ const res=await fetch('/photo',{headers:{Authorization:'Bearer '+field.value.trim()},cache:'no-store'});
+ if(!res.ok)throw Error(res.status===403?'取片码有误。':res.status===429?'尝试过快，请稍后重试。':'会话已结束。');
+ const blob=await res.blob(), url=URL.createObjectURL(blob), name=res.headers.get('X-File-Name');
+ field.value='';form.hidden=true;q('a').download=name;q('a').href=url;q('img').src=url;
+ q('#title').textContent=name;statusLine.textContent='已接收 · '+blob.size.toLocaleString()+' 字节 · JPEG';q('section').hidden=false;
+ }catch(err){statusLine.textContent=err instanceof TypeError?'连接中断，请检查 Wi-Fi 后重试。':err.message}
+ finally{q('button').disabled=false}
+};
+function useCode(){if(/^#\d{12}$/.test(location.hash)){
+ field.value=location.hash.slice(1);history.replaceState(null,'','/');form.requestSubmit();
+}
+}
+window.addEventListener("hashchange",useCode);useCode();
+</script></html>
