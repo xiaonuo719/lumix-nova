@@ -1,4 +1,6 @@
-# Nova Lite · S5M2X 双卡传图实验版
+# Nova Lite · 历史回环实验
+
+此实验已停止扩展。原生 AirDrop 主线见 [Nova Send](../../README.md)。复测原版客户端时需另备未随仓库分发的 `dist/vg/client.py`，版本记录见 [M3](../../../research/m3.md)。
 
 本程序用于验证 VividGate Lite v1.0-rc1 手机端接口，运行环境为 Linux amd64 或 ARM64。包中没有 S9 安装程序、机身固件或照片。服务仅监听 127.0.0.1，两分钟后退出，也可以用 Ctrl+C 结束。此限制下 iPhone 无法从热点直接访问。
 

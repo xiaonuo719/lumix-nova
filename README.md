@@ -1,88 +1,46 @@
-# Lumix Nova · Panasonic DC-S5M2X 无线传图与 AirDrop 开源研发（社区求助版）
+# Lumix Nova · Panasonic LUMIX S5M2X 原生 AirDrop
 
-> **目标机型**：国行 **Panasonic LUMIX DC-S5M2X（MC8223X）**，固件 **V2.7（内部版本 `0274`）**，Linux `4.19.124` aarch64，无线模组 Murata Type 1PJ（Qualcomm **QCA9377-3** SDIO Wi-Fi + UART BT 5.0）  
-> **当前状态**：主机端 / ARM64 发送栈、BLE 唤醒器、内核模块 ABI 对齐与 160 MiB 虚拟机压测均已跑通；**尚未在原厂真机上启动机内应用，机内直发成功数为 0**。现公开全部源码与只读调研记录，**诚邀社区开发者一起攻克最后几道真机关卡**。
+[English](README_EN.md) · [研发计划](PLAN.md) · [参与贡献](CONTRIBUTING.md)
 
----
+**目标是在相机回放时选中一张 JPEG，按键选择附近的 iPhone，通过系统 AirDrop 把原图送入「照片」。** 发送时断开 USB，无需电脑中转、手机伴侣应用、路由器或互联网。
 
-## 一、明确的能力边界（先讲清楚，绝不夸大）
+> **研发中，暂无可安装的相机版本。** 已验证 Linux 主机向实体 iPhone 投送测试图。S5M2X 机内直发成功记录为 **0**。首个验收机型为国行 DC-S5M2X（MC8223X），固件 2.7（0274），Linux 4.19.124 ARM64。
 
-为了不误导任何试用者，本项目严格区分 **「真机只读已证实」「主机/QEMU 已验证」「真机尚未打通」** 三类边界：
+## 目标架构
 
-| 维度 | 当前真实状态 | 说明与边界 |
-|---|---|---|
-| **安全红线** | 严格遵守 | 全仓库工具与调研坚持**只读或易失性（RAM / tmpfs）路线**；**不包含、不提供**写 NAND/EEPROM、改写固件或刷机工具，也不包含闭源相机固件与私有二进制。 |
-| **真机只读摸底** | ✅ 已在国行 S5M2X `0274` 实测 | 已通过 USB `04da:fffe`（`/dev/ttyACM0`）只读导出 72,706 条 `4.19.124` 内核符号（`stage1/kallsyms.txt`），抓取 Wi-Fi 关闭/开启两态模块与日志快照，实锤无线驱动为高通 `Host SW:4.5.25.63, FW:0.0.0.169, HW:QCA93x7_REV1_1`（`wlan.ko` 5.14 MB + `sdhci_milbeaut.ko` 24 KB）。 |
-| **Linux 主机 → iPhone AirDrop** | ✅ 已在实体 iPhone 实测入库 | NAS Linux 使用 `owly` + BlueZ BLE 向实体 iPhone 投送测试图并成功弹窗入库（详见 [M1 记录](sender/integration/m1.md)）。 |
-| **ARM64 发送栈 + 160 MiB 内存压测** | ✅ 已在 QEMU 4.19 / 6.1 验证 | 完成 `Nova Send 0.5`（Go）、`owly` 嵌入式 4 项补丁（2 槽流式分块上传、慢链路容错、内嵌 mDNS、错误分类）、独立 `/dev/ttyUSI0` BLE 唤醒器（H4 + QCA IBS）、Lumix-Core 进度图层与按键选片原型；在 **160 MiB RAM + 1.5 MiB `/tmp`** 的 ARM64 虚拟机中通过 21.9 MB 6720×4480 JPEG 逐字节比对。 |
-| **VividGate Lite 1.0 兼容服务端** | ✅ 已在回环 / QEMU 160 MiB 验证 | 在 `sender/cmd/nova-lite` 实现了兼容 VividGate Lite `v1.0-rc1`（`:8989`）的单图/双卡相册、SSE 刷新与三种合成实况照片配对；目前仅监听 `127.0.0.1`，尚未接真机热点或真实拍摄事件。 |
-| **`backports` `ath10k_sdio` 驱动包** | ✅ 已通过离线 ABI 100% 校验 | 基于松下 GPL `4.19.124` 源码与 `backports-6.1.145-1` 编出 6 个 ARM64 `.ko`，与真机导出的 **8,028 个内核导出符号及 CRC 100% 匹配**，`vermagic` 与 818 项导入版本检查全通过；但**尚未在真机加载实测**。 |
-| **机内实机启动 / QCA9377 AWDL 直发** | ❌ **未打通（当前核心卡点）** | **本仓库不包含原厂 S5M2X `0274` 的机内启动器/注入器**；尚未在真机运行任何自编 ARM64 ELF，也尚未实测 QCA9377-3 SDIO 是否支持原生 AWDL 监听与原始帧注入。 |
-
-> **提示**：本仓库中 `dist/` 属于本地构建产物目录（已被 `.gitignore` 忽略），需要从源码按各目录 `README.md` 自行构建。
-
----
-
-## 二、向社区求助的 3 个核心卡点（欢迎 Issue / PR / 讨论）
-
-我们已经把所有能在主机和 160 MiB ARM64 虚拟机里提前完成的软件、协议栈、BLE 驱动、内核模块与验证脚手架全部准备就绪，目前卡在最后 3 个需要真机/社区合力的关键问题：
-
-1. **【求助 1】国行 DC-S5M2X V2.7（`0274`）的安全、受支持机内运行载体**
-   - 经只读核查，S5M2X `0274` 的 CPU3 Linux 4.19.124 内核基址与 DC-S9 `0210` 一致，但用户态 `/usr/pvc/bin/dfs` 布局完全不同，原版 VividGate Lite（针对 S9 `0210`）无法直接兼容；而社区 `04da:2380` 调试串口依赖刷入自定义 UPD 固件（存在写 NAND 变砖风险）。
-   - **求助方向**：如果社区已有面向原厂 S5M2X 2.7、**无需写 NAND / 无需刷机**、且支持正常退出恢复的合法应用宿主或运行方案，欢迎提供思路、接口规范或联动适配。
-2. **【求助 2】QCA9377-3 SDIO 的 AWDL 空口四项真机实测（Gate 1b Go/No-Go）**
-   - 详见 [QCA9377-3 AWDL 可行性调研](research/qca9377-awdl.md)。无论是原厂闭源 `wlan.ko`（`qcacld-2.0`）还是树外 `backports` `ath10k_sdio` + `firmware-sdio-5.bin`，目前都缺乏真机实测证据证明其能否同时满足 **Monitor RX + `00:17:f2` Action TX + 无关联 `0x0088` QoS Data TX + 硬件 802.11 ACK**。
-   - **求助方向**：若你有已具备 Linux shell 的 QCA9377-3 SDIO 设备（或 S5M2X 测试机），欢迎使用 `radio-kmod/` 与 `radio-gate/` 的工具帮跑 Gate 0b/1b 实测，确认原生 AWDL 路线是 **GO** 还是 **NO-GO**（若 NO-GO，项目将果断转向热点 HTTP/SSE + 伴侣路线）。
-3. **【求助 3】正常回放模式下的当前 JPEG 路径与实况事件源**
-   - 已有社区资料确认回放态 `page_id == 0x3001` 与按键位图地址，但尚缺从机内 `psm` / `cam.fcgi`（如 `/media/gallery/info`、`/flow/playback/position`）或只读状态稳定获取“当前回放画面对应 JPEG 文件路径”的实机验证，欢迎有经验的朋友补充。
-
----
-
-## 三、重点致谢与借鉴项目清单
-
-本项目站在多个优秀开源与社区研究项目的肩膀上，特此明确列出各借鉴来源、用途与许可边界：
-
-| 项目 | 许可协议 | 本项目借鉴与参考内容 |
-|---|---|---|
-| **[t4t5/owly](https://github.com/t4t5/owly)** | MIT | 本项目 ARM64 Linux 原生 AirDrop 发送栈（`owly-awdl` / `owly-radio` / `owly-airdrop`）的核心底座与 CLI 协议；`sender/integration/patches/` 基于其源码以 MIT 方式打嵌入式流式补丁。 |
-| **[zheznanohana/nekodrop](https://github.com/zheznanohana/nekodrop)** | GPL-2.0-only | 仅参考其工程架构与协议容错设计思路（2 槽有界流式 chunked 上传、慢链路自适应块长退避、BLE 2.5s 上升沿重脉冲 `repulse` 与传输期暂停 `hold`、单会话状态机与错误分类）；**本项目未直接链接或拷贝其 GPL 源码**。 |
-| **[Th0rgal/qualcomm-airdrop](https://github.com/Th0rgal/qualcomm-airdrop)** | 见原仓 | 参考高通芯片 AWDL 能力验证的 Gate 0 思路（`nl80211` 帧测试与外部射频抓包对照）及慢链路/嵌入式 mDNS 调优经验。 |
-| **[doubleloves/lumix-s5m2x-research](https://github.com/doubleloves/lumix-s5m2x-research)** | MIT / CC BY-NC 4.0 | 参考 DC-S5M2X V2.7（`0274`）硬件平台、RTOS/Linux 内存布局、按键/回放态资料以及 **Lumix-Core** 图层插件接口（`sender/overlay/` 严格固定提交哈希并保留 `LUMIX-CORE-LICENSE`）。 |
-| **[Gordon-shin/lumix-s5m2x-research](https://github.com/Gordon-shin/lumix-s5m2x-research)** | 见原仓 | 参考 DC-S5M2X 服务模式 USB 枚举观察与 rootfs/模块结构分析。 |
-| **[xiaosuhuai/vividgate](https://github.com/xiaosuhuai/vividgate)** | MIT（公开源码快照） | 参考 VividGate Lite 1.0 的用户工作流、机型/固件强校验理念、`:8989` HTTP+SSE 传图协议与 iPhone 端实况照片封装逻辑（`sender/cmd/nova-lite/` 为面向 S5M2X 的独立 Go 重写与适配实验）。 |
-| **[1RHorizon/lumix-s5m2x-ai-af](https://github.com/1RHorizon/lumix-s5m2x-ai-af)** | 见原仓 | 参考同机型（DC-S5M2X）研究背景与硬件对照。 |
-| **Panasonic OSS（[DC-S5M2X](https://ospo.panasonic.com/oss/dsc/DC-S5M2X.html) / [DC-S9](https://ospo.panasonic.com/oss/dsc/DC-S9.html)）** | GPL-2.0 | 官方公开 Linux `4.19.124` 内核源码与板级配置（`MC8223X` / `MC8259`），用于内核配置对照与 `radio-kmod/` 的 `backports` ABI 核验。 |
-
----
-
-## 四、仓库结构与快速复测
-
-```text
-lumix-nova/
-├── README.md                  # 项目总览、能力边界、社区求助与致谢
-├── PLAN.md                    # 完整分阶段研发计划与任务验收记录
-├── stage1/                    # 真机只读摸底工具（仅发 version/dq，禁写命令）与实机符号表
-│   ├── hj.py                  # DC-S5M2X 0274 只读 HJ Shell 客户端（identity/modules/procs/status/dmesg）
-│   ├── wifi_watch.py          # 只读 Wi-Fi 开启态轮询与脱敏快照工具
-│   ├── wifi-recon-snapshot.json # 脱敏后的真机 Wi-Fi 开启态模块/日志快照
-│   └── kallsyms.txt           # 实机导出的 Linux 4.19.124 内建符号表（72,706 条）
-├── research/                  # 硬件、OSS 内核配置与无线可行性调研报告
-│   ├── qca9377-awdl.md        # QCA9377-3 SDIO AWDL + /dev/ttyUSI0 BLE + owly/nekodrop 调研
-│   ├── m3.md                  # M3 机内运行条件核对与历次实测/模拟复核日志
-│   ├── airdrop.md             # 无线模组对照与可行性记录
-│   └── kernel-options.sh      # 松下 GPL 内核 Kconfig 核对脚本
-├── sender/                    # Nova Send 0.5（Go）发送端、BLE 唤醒、Lite 适配与图层原型
-│   ├── ble/                   # 零 BlueZ/D-Bus 的 /dev/ttyUSI0 UART H4 + QCA IBS BLE 唤醒库
-│   ├── cmd/nova-ble-wake/     # 独立 ARM64/AMD64 BLE Continuity 0x004C 唤醒 CLI
-│   ├── cmd/nova-check/        # 只读 Linux 环境、板级与 Gate 0 无线就绪检测工具
-│   ├── cmd/nova-lite/         # VividGate Lite 1.0 兼容服务端（单图/双卡相册/SSE/实况配对）
-│   ├── overlay/               # Lumix-Core 进度图层与三插件菜单模拟器联调原型
-│   └── integration/           # owly 嵌入式 4 项补丁、QEMU 4.19/6.1 160 MiB 压测与 M1 实测脚本
-├── radio-kmod/                # 针对 4.19.124 的 backports ath10k_sdio 构建与 8,028 CRC 审计脚本
-└── radio-gate/                # Gate 0b/1a/1b 射频能力探测、易失装卸回滚预演与脱敏证据统计
+```mermaid
+flowchart LR
+    A["机身回放选片"] --> B["Nova Send"]
+    B --> C["BLE 广播与附近设备发现"]
+    C --> D["AWDL 直连"]
+    D --> E["Owly · AirDrop 传输"]
+    E --> F["iPhone 接受并入库"]
+    B --> G["机身进度与取消"]
 ```
 
-### 本地离线测试（无需相机硬件）
+图中展示预期流程。相机端的运行、无线连接和按键交互仍需真机验证。
+
+## 哪些环节已经跑通
+
+| 环节 | 实测环境和结果 | 仍待确认 |
+|---|---|---|
+| [相机只读诊断](research/m3.md) | USB 串口确认 0274，已记录 [Wi-Fi 开启状态](stage1/wifi-recon-snapshot.json) | 机内运行自编应用并安全退出 |
+| [实体 iPhone 接收](sender/integration/m1.md) | NAS 直接调用 Owly，用户确认收到一张 1080×1080 测试图 | 该次未使用 Nova Send，未比对接收文件字节 |
+| [ARM64 发送程序](sender/README.md) | 160 MiB QEMU 4.19 / 6.1，虚拟网络传输 21,896,213 字节合成 JPEG 并逐字节核对 | 机身原图直发、速度及稳定性 |
+| [BLE](sender/ble/) 与 [机身交互](sender/overlay/README.md) | 广播控制已做模拟测试，进度图层与按键原型已在模拟环境验证 | 机身蓝牙、当前照片映射、实体按键与屏幕 |
+| [QCA9377-3 SDIO](research/qca9377-awdl.md) | [离线 ABI 审计](radio-kmod/)核对 8,028 项导出 CRC、6 个模块与 818 项导入版本 | 真机驱动运行及 AWDL 能力尚无结论 |
+
+## 最需要社区帮助的三件事
+
+1. [机内程序运行](docs/issues/runtime.md) · 寻找适用于原厂 0274、无需刷机、支持正常退出的应用运行环境。串口已能核对身份。
+2. [无线硬件兼容性](docs/issues/wireless.md) · 希望获得同款 SDIO 模组的可复核兼容性记录。[radio-gate](radio-gate/README.md) 目前支持能力枚举、离线预演和被动统计，尚不能独立完成全部无线验收。
+3. [回放选片](docs/issues/playback.md) · 寻找稳定的只读接口，将屏幕上选中的照片对应到正确的卡槽和 JPEG 文件。
+
+如现有硬件路径被证实不可行，将记录证据并重新评估原生 AirDrop 的可行路径。VividGate Lite 仅提供设计参考。[早期回环实验](sender/cmd/nova-lite/README.md)保留用于追溯，热点相册、实况照片和手机伴侣均不在交付范围内。
+
+## 无需相机的本地测试
+
+在 Linux 仓库根目录运行，需 Go 1.22 或更新版本、支持竞态检测的 C 工具链、Python 3、Bash 和 POSIX shell。构建产物位于未跟踪的 `dist/`。下列测试不依赖这些产物。
 
 ```bash
 # 1. Go 全包单测（含竞态检测：sender、ble、nova-check、nova-lite）
@@ -95,10 +53,19 @@ python3 -B -m unittest discover -s stage1 -p "test_*.py" -v
 python3 -B -m unittest discover -s radio-gate -p "test_*.py" -v
 ```
 
----
+## 安全与贡献
 
-## 五、安全与免责声明
+坚持只读诊断或经过核验的易失性运行。禁止写 NAND、EEPROM、Flash 或刷机。请勿将实验包直接部署到相机。提交前移除个人照片、设备标识、凭据及原始日志。详见 [安全边界](PLAN.md) 和 [贡献指南](CONTRIBUTING.md)。
 
-- 本项目仅供个人自有设备的技术研究、学习与开源社区交流，**不提供任何担保**。
-- 严禁将本仓库中的任何实验产物写入相机 NAND、EEPROM 或用于刷机；任何对硬件设备的底层的操作均存在不可逆损坏风险，请自行评估并承担责任。
-- 本仓库不包含任何相机原厂闭源固件、密钥、设备序列号、个人照片或未脱敏的网络凭据。
+## 上游项目与致谢
+
+| 项目 | 许可协议 | 本项目借鉴与参考内容 |
+|---|---|---|
+| **[t4t5/owly](https://github.com/t4t5/owly)** | MIT | 本项目 ARM64 Linux 原生 AirDrop 发送栈（`owly-awdl` / `owly-radio` / `owly-airdrop`）的核心底座与 CLI 协议；`sender/integration/patches/` 基于其源码以 MIT 方式打嵌入式流式补丁。 |
+| **[zheznanohana/nekodrop](https://github.com/zheznanohana/nekodrop)** | GPL-2.0-only | 仅参考其工程架构与协议容错设计思路（2 槽有界流式 chunked 上传、慢链路自适应块长退避、BLE 2.5s 上升沿重脉冲 `repulse` 与传输期暂停 `hold`、单会话状态机与错误分类）；**本项目未直接链接或拷贝其 GPL 源码**。 |
+| **[Th0rgal/qualcomm-airdrop](https://github.com/Th0rgal/qualcomm-airdrop)** | 见原仓 | 参考高通芯片 AWDL 能力验证的 Gate 0 思路（`nl80211` 帧测试与外部射频抓包对照）及慢链路/嵌入式 mDNS 调优经验。 |
+| **[doubleloves/lumix-s5m2x-research](https://github.com/doubleloves/lumix-s5m2x-research)** | MIT / CC BY-NC 4.0 | 参考 DC-S5M2X V2.7（`0274`）硬件平台、RTOS/Linux 内存布局、按键/回放态资料以及 **Lumix-Core** 图层插件接口（`sender/overlay/` 严格固定提交哈希并保留 `LUMIX-CORE-LICENSE`）。 |
+| **[Gordon-shin/lumix-s5m2x-research](https://github.com/Gordon-shin/lumix-s5m2x-research)** | 见原仓 | 参考 DC-S5M2X 服务模式 USB 枚举观察与 rootfs/模块结构分析。 |
+| **[xiaosuhuai/vividgate](https://github.com/xiaosuhuai/vividgate)** | [后续源码快照](https://github.com/xiaosuhuai/vividgate/tree/ce49bf1fa17a0c0d57579571a2ceb31ddb466818)含 MIT 许可 | 借鉴临时运行与机身交互设计。v1.0-rc1 标签未见根目录 LICENSE，版本区别见 [M3](research/m3.md)。 |
+| **[1RHorizon/lumix-s5m2x-ai-af](https://github.com/1RHorizon/lumix-s5m2x-ai-af)** | 见原仓 | 参考同机型（DC-S5M2X）研究背景与硬件对照。 |
+| **Panasonic OSS（[DC-S5M2X](https://ospo.panasonic.com/oss/dsc/DC-S5M2X.html) / [DC-S9](https://ospo.panasonic.com/oss/dsc/DC-S9.html)）** | GPL-2.0 | 官方公开 Linux `4.19.124` 内核源码与板级配置（`MC8223X` / `MC8259`），用于内核配置对照与 `radio-kmod/` 的 `backports` ABI 核验。 |

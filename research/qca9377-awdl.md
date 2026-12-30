@@ -2,7 +2,7 @@
 
 > 日期：2026-12-31 ｜ 目标机型：Panasonic DC-S5M2X（`MC8223X`，国行 FW V2.7 / `0274`，Linux `4.19.124` aarch64）
 > 无线模组：Murata Type 1PJ（`VPYLBEE5ZZ1PJ` / `LBEE5ZZ1PJ`）— Qualcomm **QCA9377-3**（1×1 802.11ac SDIO Wi-Fi + QCA Rome UART BT 5.0）
-> 证据范围：只读核查本地松下 GPL 内核树 `/home/iwly/.cache/nova-build/m3/linux-4.19.124`、解析配置 `/home/iwly/.cache/nova-build/m3/out/.config`、实机内存导出的 [`stage1/kallsyms.txt`](../stage1/kallsyms.txt)（72,706 条内建符号）、[`research/airdrop.md`](airdrop.md)、[`research/m3.md`](m3.md)，以及上游仓库 `Th0rgal/qualcomm-airdrop`、`t4t5/owly`、`zheznanohana/nekodrop`、`doubleloves/lumix-s5m2x-research`、`Gordon-shin/lumix-s5m2x-research` 与 Linux `v6.6` 主线 `ath10k` 源码。
+> 证据范围：只读核查本地松下 GPL 内核树 `~/.cache/nova-build/m3/linux-4.19.124`、解析配置 `~/.cache/nova-build/m3/out/.config`、实机内存导出的 [`stage1/kallsyms.txt`](../stage1/kallsyms.txt)（72,706 条内建符号）、[`research/airdrop.md`](airdrop.md)、[`research/m3.md`](m3.md)，以及上游仓库 `Th0rgal/qualcomm-airdrop`、`t4t5/owly`、`zheznanohana/nekodrop`、`doubleloves/lumix-s5m2x-research`、`Gordon-shin/lumix-s5m2x-research` 与 Linux `v6.6` 主线 `ath10k` 源码。
 
 ---
 
@@ -19,7 +19,7 @@
 
 ## (a) Panasonic Linux 4.19.124 无线与模块配置实证
 
-对照 `/home/iwly/.cache/nova-build/m3/out/.config`（由 `pvc04v_MC8223X_defconfig` 解析生成，SHA-256 `9e74e1be...`）、内核源码树及实机内存导出的 [`stage1/kallsyms.txt`](../stage1/kallsyms.txt)（`stage1/hj.py:dump_kallsyms` 从 `LINUX_KERNEL_C0 = 0x103880000` 读取的静态 `vmlinux` 内建符号，共 72,706 条，不含动态加载 `.ko` 的符号）：
+对照 `~/.cache/nova-build/m3/out/.config`（由 `pvc04v_MC8223X_defconfig` 解析生成，SHA-256 `9e74e1be...`）、内核源码树及实机内存导出的 [`stage1/kallsyms.txt`](../stage1/kallsyms.txt)（`stage1/hj.py:dump_kallsyms` 从 `LINUX_KERNEL_C0 = 0x103880000` 读取的静态 `vmlinux` 内建符号，共 72,706 条，不含动态加载 `.ko` 的符号）：
 
 ### 1. 关键内核选项与实机符号交叉核验
 
@@ -81,7 +81,7 @@ AWDL 的最小底层硬件能力要求（参见 `t4t5/owly` `docs/SPEC.md` §3 �
 | **Gate 0a（只读摸底）** | 零改驱动：运行 `nova-check-arm64`、`hj.py status`、`iw phy`、`nl80211_safe_probe.py --mode list`；查 `dmesg`、`/proc/config.gz`、`/sys/bus/sdio/devices/*` | 确认 SDIO VID:PID（预期 `0271:0701`）、原厂 `wlan.ko` 确切版本与 FW 版本、`vermagic`、`iw phy` 支持的模式（`IBSS`/`AP`/`monitor`）、接口组合、及 5 GHz 信道 `44`/`149` 是否无 `No IR` | 无可用机内执行入口，或国行实机非 QCA9377（已由 Stage 1 进程 `wcnssfilter` 排除非高通可能，待确认精确 SDIO ID） |
 | **Gate 0b（原厂固件帧能力）** | 不改内核，调用 `nl80211_safe_probe.py --iface wlan0 --mode action/data --freqs 5220,5745,2437`（参照 `Th0rgal`）；同时在外部抓包机捕获空口 802.11 帧 | 外部抓包机实际收到相机空口发出的 `00:17:f2` PSF Action 帧与/或 `0x0088` 无关联 QoS Data 帧（证明原厂 `WLAN.TF` 固件未在底层硬丢弃） | 若 `NL80211_CMD_FRAME` 返回 `-EOPNOTSUPP`/`-EINVAL`（可能是主机 `hdd` 拦截，尚不代表固件拦截），直接进入 Gate 1 测 `ath10k_sdio` |
 | **Gate 1a（`backports` `ath10k_sdio` 内存装载）** | **不刷机**：卸载原厂 `wlan/mac80211/cfg80211`，从 `/tmp` 装载按原厂 `vermagic` 编译的 backports `ath10k_sdio`（测 `rawmode=0` 与 `rawmode=1` + 候选 `firmware-sdio-5.bin`） | 正常绑定 `mmc0`、创建 `wlan0` 且不引发 SDIO 超时/内核 oops；退出卸载后能恢复原厂 `wlan.ko`（重启必还原） | `ath10k_sdio` 无法在原厂 `sdhci-milbeaut`（无 `cap-sdio-irq`、SDR25）稳定初始化或崩溃，且无法通过简单模块参数规避 |
-| **Gate 1b（核心射频四项验收）** | 在 Gate 1a 的 `ath10k_sdio`（或若 0b 通过则在适配 `qcacld-2.0`）上依次测：<br>1. **Monitor RX**：监听 iPhone 开启 AirDrop 后的 `00:17:f2` PSF/MIF；<br>2. **Action TX**：注入 `00:17:f2` PSF，外部抓包机确认上空口；<br>3. **Data TX**：注入无关联 `0x0088` QoS Data，外部抓包机确认上空口；<br>4. **HW ACK**：启动 IBSS（BSSID `00:25:00:ff:94:73`）或隐藏 AP（或 WMI RX MAC filter），确认 iPhone 发往本机 AWDL MAC 的单播帧收到硬件 802.11 ACK | **四项全部为真**（可进入 Gate 2 联调 `owly` + BLE） | **硬性 NO-GO**：若 `ath10k_sdio`（遍历可用 `WLAN.TF` `firmware-sdio-5.bin` 版本）出现“静默监听 0 收包”或无 `RAW_MODE_SUPPORT`/注入全丢，**且**原厂 `WLAN.TF` 固件无法经 WMI 发送 `00:17:f2` + `0x0088` 原始帧 → **立即判定 QCA9377-3 SDIO 不支持原生 AWDL**，全面转入 Route B（机内热点 + HTTP/SSE 或外置中继） |
+| **Gate 1b（核心射频四项验收）** | 在 Gate 1a 的 `ath10k_sdio`（或若 0b 通过则在适配 `qcacld-2.0`）上依次测：<br>1. **Monitor RX**：监听 iPhone 开启 AirDrop 后的 `00:17:f2` PSF/MIF；<br>2. **Action TX**：注入 `00:17:f2` PSF，外部抓包机确认上空口；<br>3. **Data TX**：注入无关联 `0x0088` QoS Data，外部抓包机确认上空口；<br>4. **HW ACK**：启动 IBSS（BSSID `00:25:00:ff:94:73`）或隐藏 AP（或 WMI RX MAC filter），确认 iPhone 发往本机 AWDL MAC 的单播帧收到硬件 802.11 ACK | **四项全部为真**（可进入 Gate 2 联调 `owly` + BLE） | 证据充分时仅否决已测驱动、固件与硬件组合。缺少有效对照或仅观察到零收包时维持未判定。后续按 [研发计划](../PLAN.md) 评估原生 AirDrop 可行路径。 |
 | **Gate 2（端到端收发与退场）** | 拉起 `awdl0` TAP + `/dev/ttyUSI0` BLE `0x004C` 唤醒，对实体 iPhone 完成 `ping6` → `/Discover` → `/Ask` → 传输 ≥13 MB 真实 24MP JPEG → 退出恢复原厂 `link`/`nwa`/`bt` | iPhone 系统弹窗入库、字节一致、退出后相机拍照/回放/原厂无线正常恢复 | 任一环节导致 RTOS 成像卡死、Wi-Fi/BT 无法恢复或传输持续超时中断 |
 
 ---
@@ -167,8 +167,8 @@ AirDrop 发送端只需**发送单向 BLE 广播**（无需 GATT、配对、连�
 ## 参考证据索引
 
 - **本地内核与配置**：
-  - `/home/iwly/.cache/nova-build/m3/out/.config`（SHA-256 `9e74e1bede201a75d96fdb0e46d415b1d6c9c1eb15461d9fcf654e0083d46adc`）
-  - `/home/iwly/.cache/nova-build/m3/linux-4.19.124/`：`arch/arm64/configs/pvc04v_MC8223X_defconfig`、`arch/arm64/boot/dts/socionext/pvc04v-MC8223X.dts{,i}`、`drivers/net/wireless/ath/ath10k/{Kconfig,core.c,mac.c,sdio.c}`、`drivers/bluetooth/{Kconfig,btqca.c,hci_qca.c,hci_ldisc.c}`、`drivers/mmc/host/sdhci-milbeaut.c`、`drivers/tty/serial/milbeaut_usio.c`、`net/mac80211/rate.c`、`include/linux/vermagic.h`
+  - `~/.cache/nova-build/m3/out/.config`（SHA-256 `9e74e1bede201a75d96fdb0e46d415b1d6c9c1eb15461d9fcf654e0083d46adc`）
+  - `~/.cache/nova-build/m3/linux-4.19.124/`：`arch/arm64/configs/pvc04v_MC8223X_defconfig`、`arch/arm64/boot/dts/socionext/pvc04v-MC8223X.dts{,i}`、`drivers/net/wireless/ath/ath10k/{Kconfig,core.c,mac.c,sdio.c}`、`drivers/bluetooth/{Kconfig,btqca.c,hci_qca.c,hci_ldisc.c}`、`drivers/mmc/host/sdhci-milbeaut.c`、`drivers/tty/serial/milbeaut_usio.c`、`net/mac80211/rate.c`、`include/linux/vermagic.h`
   - 项目实机导出与记录：[`stage1/kallsyms.txt`](../stage1/kallsyms.txt)、[`stage1/hj.py`](../stage1/hj.py)、[`research/airdrop.md`](airdrop.md)、[`research/m3.md`](m3.md)、[`sender/integration/m1.md`](../sender/integration/m1.md)
 - **上游仓库**：
   - `Th0rgal/qualcomm-airdrop`：`README.md`、`docs/AWDL-SPEC.md`、`docs/NOTES.md`、`patches/0001`–`0006`、`scripts/gate0/nl80211_safe_probe.py`、`AirDropBleWake.kt`
