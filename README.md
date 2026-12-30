@@ -11,7 +11,8 @@
 
 | 维度 | 当前真实状态 | 说明与边界 |
 |---|---|---|
-| **安全红线** | 严格遵守 | 全仓库工具与调研坚持**只读或易失性（RAM / tmpfs）路线**；**不包含、不提供**写 NAND/EEPROM、改写固件或刷机工具，也不包含闭源相机固件与私有二进制。 |
+| **安全边界** | 2026-12-31 调整 | `stage1/`、`radio-gate/` 等既有工具仍坚持**只读或易失性（RAM / tmpfs）**；新增的 `sdfw/` 是**离线固件重打包工具链**（经机主明确授权）：只读写本地文件，**不包含任何连接相机写 flash 的代码**，也不携带固件/密钥；刷写动作由机主本人在相机上走官方 SD 卡更新流程完成，风险自担。 |
+| **离线固件重打包 `sdfw/`** | ✅ 离线已验证，待真机 | 官方 V2.7 解析 58 组件/CRC 通过；无改动重打包与官方包**逐字节一致**；5 轮 AES-CBC 与上游实现互验；squashfs 注入 + `program` 描述符重排 + UPD 重加密/重算 SHA/CRC 全链路合成测试通过；aarch64 菜单宿主（含 Nova 第三插件）可复现构建。真机还需一步：服务模式只读 4 KiB 取 AES key，再出成品包刷写。 |
 | **真机只读摸底** | ✅ 已在国行 S5M2X `0274` 实测 | 已通过 USB `04da:fffe`（`/dev/ttyACM0`）只读导出 72,706 条 `4.19.124` 内核符号（`stage1/kallsyms.txt`），抓取 Wi-Fi 关闭/开启两态模块与日志快照，实锤无线驱动为高通 `Host SW:4.5.25.63, FW:0.0.0.169, HW:QCA93x7_REV1_1`（`wlan.ko` 5.14 MB + `sdhci_milbeaut.ko` 24 KB）。 |
 | **Linux 主机 → iPhone AirDrop** | ✅ 已在实体 iPhone 实测入库 | NAS Linux 使用 `owly` + BlueZ BLE 向实体 iPhone 投送测试图并成功弹窗入库（详见 [M1 记录](sender/integration/m1.md)）。 |
 | **ARM64 发送栈 + 160 MiB 内存压测** | ✅ 已在 QEMU 4.19 / 6.1 验证 | 完成 `Nova Send 0.5`（Go）、`owly` 嵌入式 4 项补丁（2 槽流式分块上传、慢链路容错、内嵌 mDNS、错误分类）、独立 `/dev/ttyUSI0` BLE 唤醒器（H4 + QCA IBS）、Lumix-Core 进度图层与按键选片原型；在 **160 MiB RAM + 1.5 MiB `/tmp`** 的 ARM64 虚拟机中通过 21.9 MB 6720×4480 JPEG 逐字节比对。 |
@@ -61,6 +62,15 @@
 lumix-nova/
 ├── README.md                  # 项目总览、能力边界、社区求助与致谢
 ├── PLAN.md                    # 完整分阶段研发计划与任务验收记录
+├── sdfw/                      # 离线固件重打包：UPD 容器 / 5 轮 AES-CBC / program 子镜像 / squashfs rootfs 注入
+│   ├── aes5.py                # Panasonic 5 轮 AES-128-CBC（纯 Python，与上游互验）
+│   ├── upd.py                 # UPD 解析 / 解密 / 重打包（SHA-256、CRC32、版本字段）
+│   ├── program.py             # program 描述符表解析、子镜像替换与自动重排
+│   ├── rootfs.py              # rootfs squashfs 解包 / 注入 /bin/lumix-core / 自启动 / 重压
+│   ├── build.py               # CLI：info / extract / bump（无密钥测试包）/ build（含宿主）
+│   ├── host/build_host.sh     # 可复现构建 aarch64 菜单宿主（含 Nova 插件）
+│   ├── tests/test_sdfw.py     # 离线单测（含合成固件端到端）
+│   └── README.md              # 路线、三步操作、风险与回滚
 ├── stage1/                    # 真机只读摸底工具 + 显式围栏的 RAM-only 写入/注入原型与实机符号表
 │   ├── hj.py                  # DC-S5M2X 0274 只读 HJ Shell 客户端（identity/modules/procs/status/dmesg）
 │   ├── ramwrite.py            # 显式 --allow-ram-write 的 CPU3 Linux DDR 围栏 eq 写入/回读校验/raw 上传
@@ -96,6 +106,9 @@ python3 -B -m unittest discover -s stage1 -p "test_*.py" -v
 
 # 3. radio-gate 探测/回滚预演与证据汇总单测
 python3 -B -m unittest discover -s radio-gate -p "test_*.py" -v
+
+# 4. sdfw 固件重打包单测（合成 UPD/program/squashfs 端到端）
+python3 -B -m unittest discover -s sdfw/tests -p "test_*.py" -v
 ```
 
 ---
@@ -103,5 +116,5 @@ python3 -B -m unittest discover -s radio-gate -p "test_*.py" -v
 ## 五、安全与免责声明
 
 - 本项目仅供个人自有设备的技术研究、学习与开源社区交流，**不提供任何担保**。
-- 严禁将本仓库中的任何实验产物写入相机 NAND、EEPROM 或用于刷机；任何对硬件设备的底层的操作均存在不可逆损坏风险，请自行评估并承担责任。
+- `stage1/`、`radio-gate/` 的实验产物不得写入相机 NAND/EEPROM；`sdfw/` 生成的固件包仅供机主在自有设备上自担风险使用（写入 `program` 属不可逆操作，中断可能导致设备无法启动），作者不承担任何责任。
 - 本仓库不包含任何相机原厂闭源固件、密钥、设备序列号、个人照片或未脱敏的网络凭据。
