@@ -2,6 +2,12 @@
 
 目标是断开 USB，无电脑、路由器或接收 App，由机身发送一张 JPEG 并在 iPhone 的系统隔空投送中接收。尚未实现。当前优先调研 Owly 单独发送与 S9 原作者直接适配。DevPilot 原有任务不计入本目标。
 
+## 量产硬件证据 · 北美版本
+
+已分别从松下 [DC-S5M2X 快速指南](https://help.na.panasonic.com/wp-content/uploads/2023/06/DCS5M2X_DVQX2378ZA_ENG.pdf) 与 [DC-S9 快速指南](https://help.na.panasonic.com/wp-content/uploads/2024/07/DCS9_QuickStartGuide_ENG.pdf) 第 1 页提取并对照 FCC ID，两者均为 VPYLBEE5ZZ1PJ。[村田 Type 1PJ 规格](https://www.murata.com/en-US/products/connectivitymodule/wi-fi-bluetooth/overview/lineup/type1pj?videoId=6323114074112) 对应 LBEE5ZZ1PJ，QCA9377-3，Wi-Fi 经 SDIO，蓝牙经 UART。手册证据独立于 QEMU，优先于早期猜测。
+
+证据限于上述版本。用户机身和 VividGate 演示机的地区版本均未核实。无线模块相同并不说明驱动或可调用的接口相同。后续重点是这款 SDIO 模块在实际机身上的发送支持与机内应用接口。仅有 PCIe 同系列案例不能通过验收。
+
 ## 松下公开源码对照
 
 分别从 [DC-S5M2X](https://ospo.panasonic.com/oss/dsc/DC-S5M2X.html) 和 [DC-S9](https://ospo.panasonic.com/oss/dsc/DC-S9.html) 的 OSS 目录获取 linux-4.19.124.tar.gz。S9 页面也列出 S1RM2，[独立机型资料](https://github.com/iampaulc/lumix-s9-firmware-tools) 支持 MC8259 对应 S9。两页还列出 glibc 2.27 和 libnl 3.4.0。没有将这些清单绑定到用户当前的固件版本。
@@ -19,3 +25,9 @@
 - [Owly](https://github.com/t4t5/owly#supported-hardware) 自带发现和发送。支持表中同属 Qualcomm 的不同驱动结果有成功也有失败。未找到 MC8223X 实测。[Omdrop](https://github.com/netmojo-systems/omdrop-plugin) 依赖额外无线后端，移植桌面层无法弥补驱动兼容性。
 - [VividGate](https://vividgate.cc/) 目前只列 S9 2.1。未见其公开确认使用 OWL、Owly 或 Omdrop。[松下官方 SDK](https://av.jpn.support.panasonic.com/support/global/cs/soft/tool/sdk.html) 的 S5M2X 条目是 Windows USB 工具，未提供机内应用部署依据。
 - 下一次复核重点是 S5M2X 适配公告、实际无线模块和驱动版本的公开证据，以及受支持的机内执行接口。若社区已有适配，优先要求可复核的单镜头演示，展示型号、固件、断开 USB、机身选片、iOS 系统弹窗和收图信息。暂不安排真机改动。
+
+## 新线索 · 1RHorizon 与 doubleloves
+
+- [1RHorizon AI AF](https://github.com/1RHorizon/lumix-s5m2x-ai-af) 的作者报告 S5M2X 上 v1.4.0 检测框工作。[Issue 1](https://github.com/1RHorizon/lumix-s5m2x-ai-af/issues/1) 对应非 X 机型。NPU 检测模型可被原有程序调用，不能据此推断可运行自定义无线服务。
+- 作者引用的 [doubleloves 项目](https://github.com/doubleloves/lumix-s5m2x-research) 有插件宿主和 960×640 菜单原型，作者标记为模拟器验证。其 [OpenHarmony 分支目录](https://github.com/doubleloves/lumix-s5m2x-research/tree/main/OpenHarmony) 将 QCA9377 SDIO 列为无线适配目标。新系统与无线方案的验收环境为 QEMU。原厂系统的实机采样并不等于无线方案已上机。
+- 下一步只接受能指明量产机无线模块及总线的原厂资料或实测记录，再核对 [Owly 的设备表](https://github.com/t4t5/owly#supported-hardware)。当前未找到对应机型与驱动完成 iOS 收图的案例。不要将同芯片 PCIe 版本或网页演示当作验收结果。
