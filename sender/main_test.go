@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"os"
@@ -58,7 +59,11 @@ func TestFlow(t *testing.T) {
 			t.Fatal(e)
 		}
 		var out bytes.Buffer
-		e := run(context.Background(), bin, path, strings.NewReader(c.input), &out, 1, time.Second)
+		photos, err := selectPhotos([]string{path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := run(context.Background(), bin, photos, strings.NewReader(c.input), &out, 1, time.Second)
 		got, err := os.ReadFile(os.Getenv("LOGFILE"))
 		if (e == nil) != c.ok || (err == nil) != c.sent || c.sent && string(got) != "send\n--to\ncd34\n--\n"+path+"\n" {
 			t.Fatalf("%+v %v %s %s", c, e, got, out.String())
@@ -73,7 +78,7 @@ func TestChangedFile(t *testing.T) {
 		t.Fatal(e)
 	}
 	os.WriteFile(path, []byte("incomplete"), 0600)
-	if send(context.Background(), "/bin/true", p, receiver{}, time.Second) == nil {
+	if send(context.Background(), "/bin/true", []photo{p}, receiver{}, time.Second) == nil {
 		t.Fatal("changed file accepted")
 	}
 }
@@ -84,7 +89,7 @@ func TestTimeout(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if send(context.Background(), bin, p, receiver{}, 50*time.Millisecond) != context.DeadlineExceeded {
+	if send(context.Background(), bin, []photo{p}, receiver{}, 50*time.Millisecond) != context.DeadlineExceeded {
 		t.Fatal("missing timeout")
 	}
 }
@@ -102,5 +107,28 @@ func TestRadio(t *testing.T) {
 	case <-ctx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("radio still active")
+	}
+}
+
+func TestBatch(t *testing.T) {
+	a := sample(t)
+	b := sample(t)
+	if _, err := selectPhotos([]string{a, b}); err == nil {
+		t.Fatal("same basename")
+	}
+	c := filepath.Join(filepath.Dir(b), "second.JPG")
+	if err := os.Rename(b, c); err != nil {
+		t.Fatal(err)
+	}
+	photos, err := selectPhotos([]string{a, c, a})
+	if err != nil || len(photos) != 2 {
+		t.Fatal(photos, err)
+	}
+	bin := filepath.Join(t.TempDir(), "owly")
+	if err = os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$#\" = 6 ] || exit 2\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(send(context.Background(), bin, photos, receiver{ID: "123"}, time.Second), errDeclined) {
+		t.Fatal("decline was not recognized")
 	}
 }

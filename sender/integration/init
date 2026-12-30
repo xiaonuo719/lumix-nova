@@ -1,0 +1,23 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+trap 'poweroff -f' EXIT
+set -e
+hostname nova-lab
+insmod /veth.ko
+ip link add awdl0 type veth
+ip link set awdl0 up
+ip link set veth0 up
+sleep 2
+ip addr
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
+owly receive --iface veth0 --json --name NovaTest --accept --dir /received &
+sleep 2
+printf '1\nYES\n' | nova-send -seconds 4 -timeout 30s /src.jpg "/second JPG.jpeg" /src.jpg
+cmp /src.jpg /received/src.jpg
+cmp "/second JPG.jpeg" "/received/second JPG.jpeg"
+[ "$(ls /received | wc -l)" -eq 2 ]
+echo ARM64_NOVA_PASS

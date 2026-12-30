@@ -1,0 +1,21 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 1f44417..1e4fbb6 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -738,0 +739 @@ dependencies = [
++ "rustix",
+diff --git a/crates/owly-airdrop/Cargo.toml b/crates/owly-airdrop/Cargo.toml
+index 17fee96..97d9b3e 100644
+--- a/crates/owly-airdrop/Cargo.toml
++++ b/crates/owly-airdrop/Cargo.toml
+@@ -46,0 +47 @@ tracing = { version = "0.1", optional = true }
++rustix = { version = "1", features = ["fs"] }
+diff --git a/crates/owly-airdrop/src/driver/staging.rs b/crates/owly-airdrop/src/driver/staging.rs
+index 6f406d1..0f4e615 100644
+--- a/crates/owly-airdrop/src/driver/staging.rs
++++ b/crates/owly-airdrop/src/driver/staging.rs
+@@ -135,2 +135,2 @@ fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+-    use nix::fcntl::{AT_FDCWD, RenameFlags, renameat2};
+-    renameat2(AT_FDCWD, from, AT_FDCWD, to, RenameFlags::RENAME_NOREPLACE).map_err(io::Error::from)
++    use rustix::fs::{CWD, RenameFlags, renameat_with};
++    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)

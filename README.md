@@ -1,7 +1,7 @@
 # Lumix Nova · DC-S5M2X 长期研发计划
 
 ## 当前唯一交付目标 · S5M2X 机内 AirDrop
-首版 [Nova Send 发送端](sender/README.md) 已实现 JPEG 选择确认及 Owly 命令行适配，仅模拟后端通过，暂无机身部署或真机直投验证。
+[Nova Send 0.2](sender/README.md) 已在 ARM64 虚拟机通过 Owly 双图收发校验，另在 amd64 通过拒收测试。机身运行、无线发现与 iPhone 接收仍待验证。
 调研结果见[机内 AirDrop 可行性与板级对照](research/airdrop.md)。
 
 2026-12-30 修订。机身回放选一张 JPEG，直接选择附近 iPhone，iOS 显示系统隔空投送请求。接受后在照片中确认对应图片、分辨率与方向。验收时断开 USB，不使用 NAS、电脑、路由器、接收 App、网页或取片码。未通过真机验收。

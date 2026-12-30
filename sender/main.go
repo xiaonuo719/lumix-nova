@@ -1,4 +1,4 @@
-// Nova sender: one user-selected JPEG, one confirmed receiver, no relay.
+// Nova sender: user-selected JPEGs, one confirmed receiver, no relay.
 package main
 
 import (
@@ -74,7 +74,7 @@ func inspect(path string) (photo, error) {
 	}
 	ext := strings.ToLower(filepath.Ext(abs))
 	if (ext != ".jpg" && ext != ".jpeg") || !printable(filepath.Base(abs)) {
-		return p, errors.New("仅支持单张 JPEG")
+		return p, errors.New("仅支持 JPEG")
 	}
 	info, err := os.Lstat(abs)
 	if err != nil {
@@ -112,33 +112,66 @@ func browse(ctx context.Context, bin string, seconds int) ([]receiver, error) {
 	return parse(&buf)
 }
 
-func send(ctx context.Context, bin string, p photo, to receiver, timeout time.Duration) error {
-	current, err := inspect(p.path)
-	if err != nil {
-		return err
+var errDeclined = errors.New("对方拒绝接收，未重试")
+
+func selectPhotos(paths []string) ([]photo, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("未选择照片")
 	}
-	if !os.SameFile(p.info, current.info) || p.info.Size() != current.info.Size() || !p.info.ModTime().Equal(current.info.ModTime()) {
-		return errors.New("照片已变化，取消发送")
+	seen := map[string]string{}
+	var photos []photo
+	for _, path := range paths {
+		p, err := inspect(path)
+		if err != nil {
+			return nil, err
+		}
+		name := strings.ToLower(filepath.Base(p.path))
+		if prev, ok := seen[name]; ok {
+			if prev == p.path {
+				continue
+			}
+			return nil, fmt.Errorf("两张照片同名 %q，请分批投送", name)
+		}
+		seen[name] = p.path
+		photos = append(photos, p)
+	}
+	return photos, nil
+}
+
+func send(ctx context.Context, bin string, photos []photo, to receiver, timeout time.Duration) error {
+	args := []string{"send", "--to", to.ID, "--"}
+	for _, p := range photos {
+		current, err := inspect(p.path)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(p.info, current.info) || p.info.Size() != current.info.Size() || !p.info.ModTime().Equal(current.info.ModTime()) {
+			return errors.New("照片已变化，取消发送")
+		}
+		args = append(args, p.path)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "send", "--to", to.ID, "--", p.path)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.WaitDelay = 2 * time.Second
-	if err = cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		var status *exec.ExitError
+		if errors.As(err, &status) && status.ExitCode() == 1 {
+			return errDeclined
 		}
 		return fmt.Errorf("Owly 未正常完成，接收结果未知: %w", err)
 	}
 	return nil
 }
 
-func run(ctx context.Context, bin, path string, input io.Reader, out io.Writer, seconds int, timeout time.Duration) error {
-	p, err := inspect(path)
-	if err != nil {
-		return err
+func run(ctx context.Context, bin string, photos []photo, input io.Reader, out io.Writer, seconds int, timeout time.Duration) error {
+	for _, p := range photos {
+		fmt.Fprintf(out, "照片 %q · %d×%d · %d 字节\n", filepath.Base(p.path), p.width, p.height, p.info.Size())
 	}
-	fmt.Fprintf(out, "照片 %q · %d×%d · %d 字节\n查找附近接收设备…\n", filepath.Base(p.path), p.width, p.height, p.info.Size())
+	fmt.Fprintln(out, "查找附近接收设备…")
 	peers, err := browse(ctx, bin, seconds)
 	if err != nil {
 		return err
@@ -156,15 +189,15 @@ func run(ctx context.Context, bin, path string, input io.Reader, out io.Writer, 
 		if choice != fmt.Sprint(i+1) {
 			continue
 		}
-		fmt.Fprintf(out, "将原图（含原始元数据）发给 %q [%s]，输入 YES 确认 > ", r.Name, r.ID)
+		fmt.Fprintf(out, "将 %d 张原图（含原始元数据）发给 %q [%s]，输入 YES 确认 > ", len(photos), r.Name, r.ID)
 		if !scanner.Scan() || scanner.Text() != "YES" {
 			return errors.New("已取消")
 		}
 		fmt.Fprintln(out, "已请求 Owly 发送，请查看接收端。")
-		if err = send(ctx, bin, p, r, timeout); err != nil {
+		if err = send(ctx, bin, photos, r, timeout); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Owly 正常退出。请在 iPhone 确认收图。")
+		fmt.Fprintln(out, "Owly 报告投送完成。请在接收端确认文件。")
 		return nil
 	}
 	return errors.New("未选择有效设备")
@@ -175,18 +208,19 @@ func main() {
 	timeout := flag.Duration("timeout", 90*time.Second, "发送超时")
 	radio := flag.Bool("radio", false, "由 Nova 临时管理 Owly 无线会话，可能中断普通 Wi-Fi")
 	flag.Parse()
-	if flag.NArg() != 1 || *seconds < 1 || *seconds > 60 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "nova-send [-radio] [-seconds 10] [-timeout 90s] photo.JPG")
+	if flag.NArg() < 1 || *seconds < 1 || *seconds > 60 || *timeout <= 0 {
+		fmt.Fprintln(os.Stderr, "nova-send [-radio] [-seconds 10] [-timeout 90s] photo.JPG ...")
 		os.Exit(2)
 	}
-	if err := session(*radio, flag.Arg(0), *seconds, *timeout); err != nil {
+	if err := session(*radio, flag.Args(), *seconds, *timeout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func session(manage bool, path string, seconds int, timeout time.Duration) error {
-	if _, err := inspect(path); err != nil {
+func session(manage bool, paths []string, seconds int, timeout time.Duration) error {
+	photos, err := selectPhotos(paths)
+	if err != nil {
 		return err
 	}
 	bin, err := exec.LookPath("owly")
@@ -205,7 +239,7 @@ func session(manage bool, path string, seconds int, timeout time.Duration) error
 		defer closeRadio()
 	}
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, bin, path, os.Stdin, os.Stdout, seconds, timeout) }()
+	go func() { done <- run(ctx, bin, photos, os.Stdin, os.Stdout, seconds, timeout) }()
 	select {
 	case err := <-done:
 		return err
