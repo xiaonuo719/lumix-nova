@@ -1,80 +1,85 @@
-# Lumix Nova · DC-S5M2X 长期研发计划
+# Lumix Nova · Panasonic DC-S5M2X 无线传图研发计划
 
-## 当前唯一交付目标 · S5M2X 机内 AirDrop
-[Nova Send 0.4](sender/README.md) 已在 ARM64 虚拟机通过 Owly 双图收发校验，另在 amd64 通过拒收测试。机身运行、无线发现与 iPhone 接收仍待验证。
-调研结果见[机内 AirDrop 可行性与板级对照](research/airdrop.md)。
+> 目标设备：国行 **Panasonic LUMIX DC-S5M2X（MC8223X）**，固件 **V2.7（内部版本 `0274`）**\
+> 更新日期：2026-12-31
 
-2026-12-30 修订。机身回放选一张 JPEG，直接选择附近 iPhone，iOS 显示系统隔空投送请求。接受后在照片中确认对应图片、分辨率与方向。验收时断开 USB，不使用 NAS、电脑、路由器、接收 App、网页或取片码。未通过真机验收。
+---
 
-当前阻塞点是 S5M2X 上可用的机内发送端及其机型、固件适配证据。[松下固件记录](https://av.jpn.support.panasonic.com/support/global/cs/dsc/download/ff/dl/s5m2x.html) 中 LUMIX Lab 传图及 [Windows SDK](https://av.jpn.support.panasonic.com/support/global/cs/soft/tool/sdk.html) USB 能力均不能证明此项。[VividGate](https://vividgate.cc/) 仅列 S9 2.1。优先核对明确支持 S5M2X 的机内接口或可复核实现，再安排真机测试。未经指定不对外提供卡内照片。
+## 一、项目目标与验收标准
 
-## 历史原型与原排期（已暂停，不计入 AirDrop 进度）
+基础项目为 VividGate Lite 1.0。沿用其操作流程与传图功能，用已有 S5M2X 项目的成果逐项替换 S9 专用实现，再集成 Nova 原生 AirDrop。详见 [S5M2X 适配清单](PLAN.md)。
 
-## 直接试用
+- **主目标（Route A · 机内原生 AirDrop）**：断开 USB，不依赖电脑、NAS、路由器、手机端 App 或网页取片码，在相机回放选中 JPEG，直接发往附近 iPhone 的系统隔空投送（AirDrop），在 iPhone「照片」中验收原图、分辨率与方向。
+- **并行兼容路线（Route B · VividGate 伴侣协议 / 实况封装）**：复用 [VividGate](https://github.com/xiaosuhuai/vividgate) 的 MIT 开源组件（iPhone `a-Shell mini` 客户端 `dist/vg/client.py` 与零重编码 Apple Live Photo 封装器），在独立 Linux / NAS 侧提供 `:8989` HTTP+SSE 传图与 24MP 实况照片封装能力，作为机外可落地工具链。
 
-用桌面 Chrome 或 Edge 打开 [Nova.html](Nova.html)，无需安装、登录或联网。先用九张合成演示图练习方向键、回车和跨页勾选，再导入一个素材父目录。双卡素材请分别放在 CARD1 和 CARD2 子目录。重新导入会清空上一批选择。筛选隐藏的已选照片也会参与导出。
+---
 
-- 导出 JPEG 会在本机生成 ZIP，保留相对路径和原始字节。单批上限 128 MB。格式按扩展名识别。RW2、MP4、MOV 暂时仅显示标签。
-- 保存清单将下载 JSON，包含所有导入素材的相对路径、选中项和预计交付项。请勿直接分享私密文件名。
-- 当前交付端为本地下载。相机内运行、设备发现、无线直投、断点续传均未验证。
+## 二、技术路线（四层解耦）
 
-## 工程接口与复测
-
-素材源提供稳定的相对路径和异步 read(id)。core.js 中的 plan 负责去重及 JPEG 筛选，exportZip 调用本地 [fflate 0.8.2](https://github.com/101arrowz/fflate) 适配器，许可随单文件分发。可替换读取器与交付端，不需要改选片规则。当前没有机内插件加载器。
-
-- python3 build.py 从源码重建单文件。node test.cjs 自动读取全部 nova-fixtures*.json 并检查 ZIP。
-- uv run --with playwright python smoke.py 需要 Chromium。测试键盘跨页、双卡重名、清单、筛选、移动视口宽度和文件逐字节一致。
-- python3 probe.py 文件名... 可选用 [ExifTool](https://github.com/exiftool/exiftool) 与 [FFprobe](https://github.com/FFmpeg/FFmpeg) 读取本机可信样片的部分参数，输出到终端。独立于网页，已用合成 JPEG、MP4 测试，RW2 仍待验证。
-
-## 用户拿起相机后要完成什么
-
-外拍结束，摄影师在机身回放里挑出三张照片，给现场的 iPhone 发 LUT 直出 JPEG，给后期保留 RAW。收件人无需安装专用 App，现场无需电脑和 NAS。传输失败能辨认哪一张没发出去，重新尝试时不用重选。退出后能立即继续拍摄。
-
-最终验收分开记录「机身选片」「手机免 App」「无需中转」「系统原生 AirDrop」「自定义机内界面」。只有逐项实测才能标为支持。手机浏览器接收、原厂 App 和电脑中转各自保留独立标签。
-
-## 两条并行路线
-
-- **机身能力研究**。每个迭代回答一个影响产品方向的问题。首先验证机身选片能否通过公开接口交给自有应用。之后评估脱机传输、机内界面、拍摄时序。没有受支持接口的项目记为受阻，保留证据和重启条件。
-- **可复用应用**。素材索引 → 选片清单 → 格式选择 → 接收端确认 → 传输队列 → 完整性与失败记录。把模拟目录、USB、原厂导出目录隔离成不同来源。每项能力有独立验证，换来源时保留界面和队列。
-
-## 里程碑
-
-按业余研发节奏暂排两个季度，每两周复盘一次。以下窗口用于分配精力，取决于样片、平台和实测，机内功能无交付日期承诺。
-
-| 窗口 | 交付物 | 退出条件及决策 |
+| 层级 | 模块 | 技术选型与验证边界 |
 |---|---|---|
-| 第 1–2 周 M0 | 机型证据表、交互原型、模拟素材清单、首测表 | 六宫格能按键多选、按格式筛选、返回保留选择。列明哪些能力可用目录模拟、哪些必须接机。 |
-| 第 3–4 周 M1 | 离线素材源与接口清单 | 用本地目录和合成素材验证选片行为，记录缺少官方接口的能力。 |
-| 第 2 月 M2 | v0.1 本地选片与交付 | 30 组混合素材，跨卡重名不误合并，三张选片仅交付指定格式，模拟中断只重试失败项，源文件无变化。 |
-| 第 3 月 M3 | v0.2 近场分享 | 先测局域网内手机浏览器接收。仅展示明确选择的文件，临时会话过期后不可访问，传输取消可恢复。分开计量接收、存入照片和重新拍摄耗时。 |
-| 第 4 月 M4 | v0.3 实况照片实验 | 从已有静态照片和短片开始。至少 10 组在目标 iPhone 验证识别、播放、编辑保存、重新打开。记录系统版本和失败样本。另行判断能否在拍摄时取得同步片段。 |
-| 第 5–6 月 M5 | 现场测试报告、第二阶段决策 | 三轮外拍分别测试单张、批量和断连。对比原厂流程的操作次数、用时、失败率及拍摄阻塞。按下列条件决定投入。 |
+| **L1 硬件与内核基线** | 机身平台、无线芯片、内核符号 | 核实国行 S5M2X `0274` 主板（MC8223X）、Linux `4.19.124` 内存布局、符号表与无线芯片驱动，仅只读摸底，不写闪存/EEPROM |
+| **L2 无线与传输协议栈** | BLE 唤醒 + AWDL + AirDrop 发送 | Go 前端（`sender/`）+ 静态 ARM64 `owly` CLI；独立验证 Linux 主机到 iPhone 实机互通，以及 QCA9377 SDIO + `qcacld-new` (`wlan.ko`) 的 AWDL 能力 |
+| **L3 机内交互与图层** | 回放选片、进度提示、退出恢复 | 复用 `sender/overlay/` 图层接口（对齐 `lumix-s5m2x-research` 的 Lumix-Core 插件结构），独立于底层传输实现 |
+| **L4 机内运行载体** | 机内应用启动与生命周期 | 等待或评估适用于 S5M2X `0274` 的可用应用宿主接口；验收须严格区分「模拟器运行」「电脑临时加载」与「拔线后机身独立运行」 |
 
-### 决定是否继续机内研发
+---
 
-1. 有明确支持 DC-S5M2X 及对应固件的公开可用扩展接口，能说明授权、生命周期及退出行为，才排入机内集成实验。S9 演示和 S5 II 模拟器不能代替此证据。
-2. 无中转直投需要验证真实的发送端、接收端和离线环境。不能由无线芯片规格推定兼容性。只能在配套 App 中接收时，保持目标未完成。
-3. 若主要瓶颈是缺乏可用接口，每月复查一次上游变化即可。应用侧以实际节约的交付时间决定去留，避免无限扩展 NAS 功能。
-4. RAW 视频、传感器模式及降噪控制另立研究议题，首期不占用传图验证预算。
+## 三、当前进度总览
 
-## 第一轮工作队列
+2026-12-31 更新见 [M3 复核](research/m3.md)。[0.5 ARM64 实验包](sender/README.md)已通过 160 MiB 双内核模拟传图。[无线模块包](radio-kmod/README.md)仅供离线核验，机身原生 AWDL 仍待实测。dist 为本地生成目录。
 
-| 编号 | 工作 | 完成依据 |
+| 阶段 | 状态 | 已确认事实与产出 |
 |---|---|---|
-| N01 | 核对上游和官方支持范围 | [证据表](sources.md) 已初查，复用前补版本、许可和接口清单 |
-| N02 | 按视频 00:30–00:52 绘制相册、格式选择、设备列表和失败重试四个视图 | 方向键、确认、返回可走完流程，区分焦点与已选 |
-| N03 | 建立合成样例及预期选片清单 | 双卡同名、RAW+JPG、孤立 RAW、短片、写入未完成、重复导入均有期望结果 |
-| N04 | 核查 Windows SDK 文档与本地运行条件 | 分别记录枚举、选片事件、读卡、取图支持情况。未知不能填支持 |
-| N05 | 最终真机窗口 | 离线验收和 N04 完成后，按[测试卡](field-test.md)执行可用项 |
-| N06–N08 | 路径、重试输入和混合格式样例 | 新增数据须通过 node test.cjs |
-| N09 | 离线验收表 | 每项复测，记录未通过项，再安排 N05 |
+| **Stage 1 · 真机只读摸底** | ✅ 已完成 | 1. NAS Linux 通过原生 `cdc_acm` 免驱接入相机 `04da:fffe`（`/dev/ttyACM0`），实机确认 `DC-S5M2X` / `MC8223X` / `Version 0274` / HJ Shell v0.02（185 条命令）。<br>2. 只读确认 Linux `4.19.124` 内核基址 `0x103880000`，完整导出 **72,706 条内核符号**至 `stage1/kallsyms.txt` 并读取 926 行实时 `dmesg`。<br>3. 实锤国行无线硬件与北美/S9 一致：高通 **QCA9377**（进程含 `wcnssfilter`/`bt`/`btproperty`，内核模块含 `cfg80211`/`mac80211` + 外置 `wlan.ko`）。 |
+| **OSS 内核与板级对照** | ✅ 已完成 | 对比松下官方开源包 MC8223X（S5M2X）与 MC8259（S9），4,436 行内核配置仅 USB 缓冲区两项不同，确认均启用 ARM64、IPv6、TUN、BT/BLE、CFG80211、MAC80211（详见 `research/m3.md`、`research/airdrop.md`）。 |
+| **M1 · 机外端到端发图** | ✅ 已完成 | NAS Linux 使用 Owly + BlueZ BLE 广播向实体 iPhone 投送测试图 `Nova-Red.jpg`，用户确认 iPhone 系统隔空投送弹窗并成功入库（详见 `sender/integration/m1.md`）。 |
+| **ARM64 发送端 & 图层联调** | ✅ 已完成（虚拟环境） | `Nova Send 0.5`（Go）+ 静态 musl ARM64 `owly` 在 QEMU Debian 4.19 / 6.1 虚拟网络通过 17 MB 6000×4000 双图逐字节比对与拒收测试；`sender/overlay/` 图层插件已在模拟器完成三插件注册与进度联调。 |
+| **按键选片与发送确认** | 已通过 ARM64 虚拟机测试 | [按键模式](sender/README.md) 支持双卡 JPEG 勾选、按名称和 ID 选择设备、默认取消、显式确认发送。2026-12-31 在 QEMU 6.1 上通过双图比对和进度图层联调。输入来自标准输入，尚未接入机身按键、回放画面或屏幕。 |
+| **VividGate 兼容性核查** | ✅ 已完成 | 核实 `xiaosuhuai/vividgate` 仅支持 **DC-S9 FW `0210`**；其仓库开源了 `s9_live_app.py`（iPhone 客户端）、`s9_livephoto_pack.py` 与 S9 WebSerial 脚本，但相机端核心模块（`s9_osd_menu` / `s9_fs_worker` / `s9_httpd`）为硬编码绑定 S9 地址的预编译二进制，无对应 C 源码，无法直接部署到 S5M2X `0274`。 |
+| **M3 · 机内实机运行与直发** | ⏸ 未完成（阻塞） | 尚未在 S5M2X 真机运行发送端或菜单，当前机内成功发图数 **0**。 |
 
-每轮结束记录日期、版本、可复现证据、未决问题、下一次需要用户配合的最小动作。路线图不代表已配置自动跟踪。
+---
 
-## T01 · USB 存储模式到手机浏览器
+## 四、当前核心阻塞点与下一步
 
-2026-12-30 已验证 DC-S5M2X 以 USB 存储模式向 NAS 提供两张 exFAT 卡。NAS 浏览器模拟移动视口接收单张 6000×4000 JPEG，下载字节与源文件一致。实体手机接收和原生 AirDrop 仍需分别验证。
+1. **QCA9377 SDIO 无线驱动兼容性未验证**：相机使用高通 QCA9377 SDIO + 松下闭源 `wlan.ko`（`qcacld-new`），开源 `owly` / `nekodrop` 目前均缺乏该驱动栈跑通 AWDL 主动监听的实测案例。
+2. **S5M2X `0274` 机内应用运行入口缺失**：原厂未提供第三方机内应用加载接口；跨机型复用社区方案需等待明确支持 S5M2X 2.7 的开源宿主与无线后端证据。
+3. **近期可推进方向**：
+   - **路线 A（跟进上游）**：持续跟踪 `doubleloves/lumix-s5m2x-research` 及开源社区对 S5M2X 2.7 应用宿主和 QCA9377 AWDL 驱动的进展；
+   - **路线 B（机外实用化）**：在 NAS / Linux 侧基于 `dist/vg/client.py` 与 `sender/` 实现兼容 VividGate `:8989` 协议的读卡/USB 自动传图与 24MP 实况照片打包服务。
 
-本地执行 `python3 -B drop.py --host <NAS局域网IPv4地址> <单张相机JPEG路径>`，访问对应地址的 18765 端口，输入终端显示的临时取片码。仅在可信的同一 /24 网络使用。HTTP 无传输加密，原图含原始元数据。无目录浏览、无文件写入，图片在内存中保留最多约 30 分钟，可手动终止。未安全弹出两张卡前请勿直接拔线。
+---
 
-回归测试使用 `python3 -m unittest test_drop` 和 `uv run --with playwright python smoke_drop.py`，使用合成图，不依赖相机。
+## 五、核心目录结构
+
+[VividGate Lite 1.0 机内/回环适配实验版](sender/cmd/nova-lite/README.md)位于 `sender/cmd/nova-lite`，集成测试位于 `sender/integration/lite-*`。它与 `sender/` 主线 AirDrop 发送端共仓共用 Go 构建链。目前只监听回环地址。后续若开发独立机外 NAS 伴侣守护进程，再新建 `companion/`。
+
+[无线验证工具](radio-gate/README.md)已完成预演和离线测试。机身射频门禁未实测。
+
+```text
+lumix-nova/
+├── README.md                  # 本文件：技术路线、进度与目录说明
+├── stage1/                    # 真机只读摸底工具与实机符号表
+│   ├── hj.py                  # DC-S5M2X FW 2.7 (0274) 只读 HJ Shell 客户端
+│   └── kallsyms.txt           # 实机导出的 Linux 4.19.124 完整符号表（72,706 条）
+├── research/                  # 硬件、OSS 内核配置与社区方案对照证据
+│   ├── airdrop.md             # 硬件模组（VPYLBEE5ZZ1PJ / QCA9377-3）与可行性记录
+│   ├── m3.md                  # 内核配置对照、M3 运行条件与实机联机记录
+│   ├── compare_boards.py      # S5M2X vs S9 公开内核配置比对脚本
+│   └── kernel-options.sh      # 内核 Kconfig 生成与核对脚本
+├── radio-gate/                # 无线能力、回滚预演与脱敏统计
+├── radio-kmod/                # 离线模块构建及 ABI 审计
+├── sender/                    # Nova Send 0.5（Go）发送端、图层原型与集成测试
+│   ├── README.md              # 发送端构建与 QEMU 复测文档
+│   ├── main.go / controls.go / picker.go / progress.go / radio.go / events.go
+│   ├── cmd/nova-lite/         # Lite 双卡相册和实况配对实验版
+│   ├── cmd/nova-check/        # 只读 Linux 环境与板级检测工具
+│   ├── overlay/               # Lumix-Core 进度图层插件原型
+│   └── integration/           # NAS M1 实测记录与 ARM64 QEMU 测试脚本
+└── dist/                      # 有效构建产物与客户端参考
+    ├── arm64/                 # 静态 musl ARM64 owly / owlyd
+    ├── nova-send-0.5-lab-linux-arm64.tar.gz
+    ├── nova-send-arm64 / nova-send-amd64 / SHA256SUMS
+    └── vg/client.py           # VividGate iPhone a-Shell mini 客户端源码（MIT）
+```

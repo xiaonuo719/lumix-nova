@@ -1,12 +1,12 @@
 # S5M2X 机内直发可行性 · 2026-12-30
 
-目标是断开 USB，无电脑、路由器或接收 App，由机身发送一张 JPEG 并在 iPhone 的系统隔空投送中接收。尚未实现。当前优先调研 Owly 单独发送与 S9 原作者直接适配。DevPilot 原有任务不计入本目标。
+目标是断开 USB，无电脑、路由器或接收 App，由机身发送一张 JPEG 并在 iPhone 的系统隔空投送中接收。尚未实现。当前由 Nova 独立评估国行 S5M2X 2.7 的机内运行和原装无线兼容性，不依赖 S9 作者提供适配。DevPilot 原有任务不计入本目标。
 
 ## 量产硬件证据 · 北美版本
 
 已分别从松下 [DC-S5M2X 快速指南](https://help.na.panasonic.com/wp-content/uploads/2023/06/DCS5M2X_DVQX2378ZA_ENG.pdf) 与 [DC-S9 快速指南](https://help.na.panasonic.com/wp-content/uploads/2024/07/DCS9_QuickStartGuide_ENG.pdf) 第 1 页提取并对照 FCC ID，两者均为 VPYLBEE5ZZ1PJ。[村田 Type 1PJ 规格](https://www.murata.com/en-US/products/connectivitymodule/wi-fi-bluetooth/overview/lineup/type1pj?videoId=6323114074112) 对应 LBEE5ZZ1PJ，QCA9377-3，Wi-Fi 经 SDIO，蓝牙经 UART。手册证据独立于 QEMU，优先于早期猜测。
 
-证据限于上述版本。用户机身和 VividGate 演示机的地区版本均未核实。无线模块相同并不说明驱动或可调用的接口相同。后续重点是这款 SDIO 模块在实际机身上的发送支持与机内应用接口。仅有 PCIe 同系列案例不能通过验收。
+证据限于上述版本。用户已确认机身为国行 DC-S5M2X 2.7，国行无线模组待核实。VividGate 演示机地区未确认。无线模块相同并不说明驱动或可调用的接口相同。后续重点是这款 SDIO 模块在实际机身上的发送支持与机内应用接口。仅有 PCIe 同系列案例不能通过验收。
 
 ## 松下公开源码对照
 
