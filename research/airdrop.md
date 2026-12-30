@@ -37,3 +37,12 @@
 - [omdrop-awdl](https://github.com/netmojo-systems/omdrop-awdl) 针对 Broadcom BCM4387 与 brcmfmac。缺少适用于上述 QCA9377 SDIO 的证据。
 - [airdrop-linux](https://github.com/kimsherry/airdrop-linux) 将协议层接到 OWL，仍依赖无线硬件能力。替换发送协议层不能证明机身能发现 iPhone。
 - [Owly 发送端实现](https://github.com/t4t5/owly/blob/b611c3024924cf9fa20a048dfeaaafd3ce1e39c2/crates/owly-cli/src/airdrop.rs#L267-L296) 提供接收确认和字节计数。Nova 0.3 对固定版本解析这两项，在虚拟以太网中复测通过。
+
+## 2026-12-30 同类机身案例复核
+
+- [GRLife Pro 2.19.0 / 理光 GR IV](https://grlife.app/blog/grlife-pro-2-19-0-airdrop-ricoh-gr-iv/)（12 月 26 日）公开描述了回放直发、JPEG 和 RAW 选择、每张确认、退出恢复原机无线服务。
+- [GRLife Pro 2.20.0 / GR III 和 IIIx](https://grlife.app/blog/grlife-pro-2-20-0-airdrop-ricoh-gr-iii-iiix/)（12 月 27 日）在 2.4 GHz 上提供 JPEG 原图和两档缩图，作者估计 13 MB 原图约一分钟。两篇均为项目自述，示意图不能代替实测。没有确认驱动、源码复用或 S5M2X 适配。
+- [ESP32Drop](https://github.com/s-iwaki-d/ESP32Drop) 报告 M5Stack StopWatch 到 iPhone 的小图片测试，较大文件只在 Mac 验证。不可代替原图测试。
+- [qualcomm-airdrop](https://github.com/Th0rgal/qualcomm-airdrop) 报告 Motorola Razr 60 Ultra 与 iPhone 互通，使用 WCN7851，不能外推至 QCA9377 SDIO。
+
+Nova 后续验收建议保留原图默认值。优先测一张 13 MB 以上 JPEG、单次接收、留在同页切换照片。对 90 秒整批超时增加慢链路测试，关注持续传输会不会被中断。分别检查正常退出、拒收、取消后的无线服务恢复。以上是待测项。
