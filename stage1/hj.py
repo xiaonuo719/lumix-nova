@@ -148,8 +148,8 @@ class HJShell:
             except BlockingIOError:
                 break
 
-    def cmd(self, text, timeout=3.0):
-        validate_readonly_cmd(text)
+    def _xfer(self, text, timeout=3.0):
+        """Send one line and collect reply up to the '>' prompt. No validation here."""
         self._drain(0.005)
         os.write(self.fd, (text + "\r").encode("ascii"))
         buf = bytearray()
@@ -166,6 +166,10 @@ class HJShell:
                 except BlockingIOError:
                     pass
         return buf.decode("utf-8", "replace")
+
+    def cmd(self, text, timeout=3.0):
+        validate_readonly_cmd(text)
+        return self._xfer(text, timeout)
 
     def verify_s5m2x_v27(self):
         ver = self.cmd("version", 2.0)

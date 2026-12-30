@@ -61,8 +61,11 @@
 lumix-nova/
 ├── README.md                  # 项目总览、能力边界、社区求助与致谢
 ├── PLAN.md                    # 完整分阶段研发计划与任务验收记录
-├── stage1/                    # 真机只读摸底工具（仅发 version/dq，禁写命令）与实机符号表
+├── stage1/                    # 真机只读摸底工具 + 显式围栏的 RAM-only 写入/注入原型与实机符号表
 │   ├── hj.py                  # DC-S5M2X 0274 只读 HJ Shell 客户端（identity/modules/procs/status/dmesg）
+│   ├── ramwrite.py            # 显式 --allow-ram-write 的 CPU3 Linux DDR 围栏 eq 写入/回读校验/raw 上传
+│   ├── dump_dfs.py            # 只读导出运行中进程（默认 dfs）ELF 并扫描可执行段零填充代码空洞
+│   ├── web/nova-ram-loader.html # WebSerial 网页：指纹校验 + raw 写入 CPU3 DDR（仅写入，不含跳转）
 │   ├── wifi_watch.py          # 只读 Wi-Fi 开启态轮询与脱敏快照工具
 │   ├── wifi-recon-snapshot.json # 脱敏后的真机 Wi-Fi 开启态模块/日志快照
 │   └── kallsyms.txt           # 实机导出的 Linux 4.19.124 内建符号表（72,706 条）
@@ -88,7 +91,7 @@ lumix-nova/
 # 1. Go 全包单测（含竞态检测：sender、ble、nova-check、nova-lite）
 (cd sender && go test -race -count=1 ./... && go vet ./...)
 
-# 2. stage1 只读诊断与串口恢复单测
+# 2. stage1 只读诊断、串口恢复、围栏 RAM 写入（伪终端 HJ Shell）与 dfs dump 单测
 python3 -B -m unittest discover -s stage1 -p "test_*.py" -v
 
 # 3. radio-gate 探测/回滚预演与证据汇总单测
