@@ -1,4 +1,4 @@
-# Nova Send 0.3 · Linux JPEG 批量发送端
+# Nova Send 0.4 · Linux JPEG 批量发送端
 
 当前采用 Go 应用与外部 Owly CLI 分离的方案。目标是让两者最终运行在同一台相机上。此版本为 Linux 命令行程序，无机内菜单、相机部署包或网络中转。能构建 ARM64 程序不代表相机支持运行它。
 
@@ -13,7 +13,7 @@
 ## 当前验证边界
 
 - 接收端重名时按 ID 区分。重复选择同一路径只发一次，不同路径的同名照片会阻止整批发送。发送前复查文件标识、尺寸与修改时间。无自动重试。
-- 浏览默认 10 秒，发送默认 90 秒。选项 -seconds 与 -timeout 可调整。后端无发送阶段 JSON，退出码不代表 iPhone 入库，已识别 Owly 0.5.0 的明确拒收提示。
+- 浏览默认 10 秒，默认连续 90 秒未获接受或字节进展才超时。选项 -seconds 与 -timeout 可调整。后端无发送阶段 JSON，退出码不代表 iPhone 入库，已识别 Owly 0.5.0 的明确拒收提示。
 - 测试覆盖参数、同名选择、空列表、坏数据、确认、取消、文件变化、超时、模拟无线会话退出。构建产物不含用户照片。
 - 下一道验收门槛为在有明确支持的主机上用原版 Owly 与 iPhone 实际收发。此结果仅能验证发送端。最终仍须单独证明 S5M2X 支持机内应用和无线后端，并在无 USB、无 NAS 的条件下完成实机测试。
 
@@ -52,9 +52,15 @@ PATH="$PWD:$PATH" ./nova-send -dcim /media/card1/DCIM /media/card2/DCIM
 沿用上面的 ARM_ROOT、QEMU_ARM 和包路径，在 sender 目录执行。vm419.sh 用 dpkg-deb 临时提取 Debian 4.19.118 内核和 veth，支持用 KERNEL_DEB 指向已缓存的同一安装包。校验值锁定复测版本。
 
 ```sh
-export BUNDLE="$PWD/../dist/nova-send-0.3-linux-arm64.tar.gz"
+export BUNDLE="$PWD/../dist/nova-send-0.4-linux-arm64.tar.gz"
 bash integration/vm419.sh
 bash integration/vm.sh
 ```
 
 2026-12-30 两组均在 QEMU virt、四核 Cortex-A53、768 MiB、无外置网卡条件下通过。关闭系统总线且没有 awdl0 时发现设备失败（NO_LINK_PASS）。创建 veth 后，双卡选片、进度和两张 JPEG 逐字节比对通过（ARM64_NOVA_PASS）。这里的 awdl0 只是接口名。没有运行松下 Linux 4.19.124、原厂根文件系统、RTOS 或真实无线驱动。内存大小是实验参数。
+
+## 0.4 慢速传输与原图测试
+
+-timeout 现在表示最长无进展时间，默认 90 秒。首次接受和已发送字节数创新高会重置计时，重复通知不会。使用固定版本 Owly，若后端没有输出进度则仍受该超时约束。超时后需人工核对接收结果。
+
+2026-12-30 在上述两个虚拟环境中均通过 17,456,485 字节的 6000×4000 合成 JPEG 与小图的双文件比对。单元测试另用模拟后端验证持续进展能超过原定时长，重复进度无法续时。没有测量相机无线速度。机内启动和无线发现仍待验证，勿把本包写入机身。

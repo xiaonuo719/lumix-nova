@@ -150,14 +150,17 @@ func send(ctx context.Context, bin string, photos []photo, to receiver, timeout 
 		}
 		args = append(args, p.path)
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// Only acceptance and strictly increasing byte counts extend the idle window.
+	timer := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stderr = &progress{out: out}
+	cmd.Stderr = &progress{out: out, touch: func() { timer.Reset(timeout) }}
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return context.Cause(ctx)
 		}
 		var status *exec.ExitError
 		if errors.As(err, &status) && status.ExitCode() == 1 {
@@ -196,6 +199,9 @@ func run(ctx context.Context, bin string, photos []photo, scanner *bufio.Scanner
 		}
 		fmt.Fprintln(out, "已请求 Owly 发送，请查看接收端。")
 		if err = send(ctx, bin, photos, r, timeout, out); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("投送长时间无进展，请核对接收结果，未自动重试: %w", err)
+			}
 			return err
 		}
 		fmt.Fprintln(out, "Owly 报告投送完成。请在接收端确认文件。")
@@ -206,7 +212,7 @@ func run(ctx context.Context, bin string, photos []photo, scanner *bufio.Scanner
 
 func main() {
 	seconds := flag.Int("seconds", 10, "发现时长（秒，1–60）")
-	timeout := flag.Duration("timeout", 90*time.Second, "发送超时")
+	timeout := flag.Duration("timeout", 90*time.Second, "等待接受或字节数增长的最长时间")
 	radio := flag.Bool("radio", false, "由 Nova 临时管理 Owly 无线会话，可能中断普通 Wi-Fi")
 	dcim := flag.Bool("dcim", false, "从一个或多个 DCIM 目录选片")
 	flag.Parse()

@@ -16,6 +16,8 @@ type progress struct {
 	line     []byte
 	accepted bool
 	last     int
+	high     uint64
+	touch    func()
 }
 
 func (p *progress) Write(b []byte) (int, error) {
@@ -31,6 +33,9 @@ func (p *progress) Write(b []byte) (int, error) {
 		if line == "accepted" && !p.accepted {
 			fmt.Fprintln(p.out, "对方已接受")
 			p.accepted = true
+			if p.touch != nil {
+				p.touch()
+			}
 			continue
 		}
 		if !p.accepted {
@@ -44,6 +49,12 @@ func (p *progress) Write(b []byte) (int, error) {
 		total, t := strconv.ParseUint(m[2], 10, 56)
 		if e != nil || t != nil || total == 0 || sent > total {
 			continue
+		}
+		if sent > p.high {
+			p.high = sent
+			if p.touch != nil {
+				p.touch()
+			}
 		}
 		pct := int(sent * 100 / total)
 		if pct > p.last {

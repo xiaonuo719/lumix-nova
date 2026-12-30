@@ -176,3 +176,33 @@ func TestProgress(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestSlowTransfer(t *testing.T) {
+	p, err := inspect(sample(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "mock")
+	// Total duration exceeds timeout, but the byte counter advances below 1%.
+	script := `#!/bin/sh
+printf 'accepted\n' >&2
+for n in 1 2 3 4 5; do
+ sleep .10
+ printf '%s / 10000 bytes\r' "$n" >&2
+done
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(context.Background(), bin, []photo{p}, receiver{}, 350*time.Millisecond, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestNoRenewalOnRepeatedProgress(t *testing.T) {
+	count := 0
+	p := progress{out: io.Discard, touch: func() { count++ }}
+	io.WriteString(&p, "accepted\naccepted\n10 / 100 bytes\r10 / 100 bytes\r9 / 100 bytes\r200 / 100 bytes\r")
+	if count != 2 {
+		t.Fatal(count)
+	}
+}

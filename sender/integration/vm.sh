@@ -18,7 +18,8 @@ else
 fi
 cp init "$root/"
 chmod +x "$root/init"
-ffmpeg -v error -f lavfi -i testsrc2=s=6000x4000:d=0.1 -frames:v 1 -q:v 2 "$root/src.jpg"
+ffmpeg -v error -f lavfi -i "nullsrc=s=6000x4000,geq=lum=random(1)*255:cb=128:cr=128" -frames:v 1 -q:v 2 "$root/src.jpg"
+test "$(stat -c%s "$root/src.jpg")" -ge 13000000
 ffmpeg -v error -f lavfi -i testsrc2=s=800x600:d=0.1 -frames:v 1 -q:v 3 "$root/second JPG.jpeg"
 (cd "$root"; find . -print0 | cpio -0 -o --quiet --owner=0:0 --format=newc) > "$root.cpio"
 trap 'rm -rf "$root"; rm -f "$root.cpio"' EXIT
