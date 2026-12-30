@@ -1,6 +1,7 @@
 # Lumix Nova · DC-S5M2X 长期研发计划
 
 ## 当前唯一交付目标 · S5M2X 机内 AirDrop
+调研结果见[机内 AirDrop 可行性与板级对照](research/airdrop.md)。
 
 2026-12-30 修订。机身回放选一张 JPEG，直接选择附近 iPhone，iOS 显示系统隔空投送请求。接受后在照片中确认对应图片、分辨率与方向。验收时断开 USB，不使用 NAS、电脑、路由器、接收 App、网页或取片码。未通过真机验收。
 
