@@ -1,0 +1,121 @@
+{
+  "cases": [
+    {
+      "name": "中文目录",
+      "inputs": [
+        "CARD1/DCIM/杭州旅拍/西湖日出/P1000001.RW2",
+        "CARD1/DCIM/杭州旅拍/西湖日出/P1000001.JPG",
+        "CARD1/DCIM/杭州旅拍/西湖日出/P1000002.JPG",
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000003.jpeg",
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000004.JPG.part",
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000005.MP4"
+      ],
+      "selected": [
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000003.jpeg",
+        "CARD1/DCIM/杭州旅拍/西湖日出/P1000001.RW2",
+        "CARD1/DCIM/杭州旅拍/西湖日出/P1000001.JPG",
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000004.JPG.part",
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000003.jpeg",
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000005.MP4"
+      ],
+      "expected": [
+        "CARD1/DCIM/杭州旅拍/断桥夜景/P1000003.jpeg",
+        "CARD1/DCIM/杭州旅拍/西湖日出/P1000001.JPG"
+      ]
+    },
+    {
+      "name": "空格路径",
+      "inputs": [
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010001.JPG",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010002.RW2",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010002.jpg",
+        "CARD2/DCIM/Photo Shoot/Day 02/Portrait 001.JPEG",
+        "CARD2/DCIM/Photo Shoot/Day 02/Portrait 002.jpg.part",
+        "CARD2/DCIM/Photo Shoot/Day 02/Video 001.MOV"
+      ],
+      "selected": [
+        "CARD2/DCIM/Photo Shoot/Day 02/Portrait 001.JPEG",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010002.jpg",
+        "CARD2/DCIM/Photo Shoot/Day 02/Video 001.MOV",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010002.RW2",
+        "CARD2/DCIM/Photo Shoot/Day 02/Portrait 002.jpg.part",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010001.JPG",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010002.jpg"
+      ],
+      "expected": [
+        "CARD2/DCIM/Photo Shoot/Day 02/Portrait 001.JPEG",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010002.jpg",
+        "CARD2/DCIM/Photo Shoot/Day 01/P1010001.JPG"
+      ]
+    },
+    {
+      "name": "双卡同名不同序",
+      "inputs": [
+        "CARD1/DCIM/100_PANA/P1000001.JPG",
+        "CARD1/DCIM/100_PANA/P1000002.JPG",
+        "CARD1/DCIM/100_PANA/P1000003.JPG",
+        "CARD2/DCIM/100_PANA/P1000003.JPG",
+        "CARD2/DCIM/100_PANA/P1000001.JPG",
+        "CARD2/DCIM/100_PANA/P1000002.JPG"
+      ],
+      "selected": [
+        "CARD2/DCIM/100_PANA/P1000002.JPG",
+        "CARD1/DCIM/100_PANA/P1000001.JPG",
+        "CARD2/DCIM/100_PANA/P1000001.JPG",
+        "CARD1/DCIM/100_PANA/P1000003.JPG",
+        "CARD2/DCIM/100_PANA/P1000002.JPG",
+        "CARD1/DCIM/100_PANA/P1000002.JPG",
+        "CARD1/DCIM/100_PANA/P1000001.JPG"
+      ],
+      "expected": [
+        "CARD2/DCIM/100_PANA/P1000002.JPG",
+        "CARD1/DCIM/100_PANA/P1000001.JPG",
+        "CARD2/DCIM/100_PANA/P1000001.JPG",
+        "CARD1/DCIM/100_PANA/P1000003.JPG",
+        "CARD1/DCIM/100_PANA/P1000002.JPG"
+      ]
+    },
+    {
+      "name": "扩展名混排",
+      "inputs": [
+        "CARD1/DCIM/102_PANA/P1020001.JPG",
+        "CARD1/DCIM/102_PANA/P1020001.RW2",
+        "CARD1/DCIM/102_PANA/P1020002.jpg",
+        "CARD1/DCIM/102_PANA/P1020003.JpG",
+        "CARD1/DCIM/102_PANA/P1020004.jpeg",
+        "CARD1/DCIM/102_PANA/P1020005.JPEG",
+        "CARD1/DCIM/102_PANA/P1020006.JpEg",
+        "CARD1/DCIM/102_PANA/P1020007.MP4",
+        "CARD1/DCIM/102_PANA/P1020008.MOV",
+        "CARD1/DCIM/102_PANA/P1020009.JPG.part",
+        "CARD1/DCIM/102_PANA/P1020010.jpeg.part",
+        "CARD1/DCIM/102_PANA/P1020011.RW2.part",
+        "CARD1/DCIM/102_PANA/P1020012.JPG"
+      ],
+      "selected": [
+        "CARD1/DCIM/102_PANA/P1020006.JpEg",
+        "CARD1/DCIM/102_PANA/P1020001.RW2",
+        "CARD1/DCIM/102_PANA/P1020003.JpG",
+        "CARD1/DCIM/102_PANA/P1020007.MP4",
+        "CARD1/DCIM/102_PANA/P1020009.JPG.part",
+        "CARD1/DCIM/102_PANA/P1020002.jpg",
+        "CARD1/DCIM/102_PANA/P1020008.MOV",
+        "CARD1/DCIM/102_PANA/P1020005.JPEG",
+        "CARD1/DCIM/102_PANA/P1020010.jpeg.part",
+        "CARD1/DCIM/102_PANA/P1020001.JPG",
+        "CARD1/DCIM/102_PANA/P1020011.RW2.part",
+        "CARD1/DCIM/102_PANA/P1020004.jpeg",
+        "CARD1/DCIM/102_PANA/P1020003.JpG",
+        "CARD1/DCIM/102_PANA/P1020006.JpEg"
+      ],
+      "expected": [
+        "CARD1/DCIM/102_PANA/P1020006.JpEg",
+        "CARD1/DCIM/102_PANA/P1020003.JpG",
+        "CARD1/DCIM/102_PANA/P1020002.jpg",
+        "CARD1/DCIM/102_PANA/P1020005.JPEG",
+        "CARD1/DCIM/102_PANA/P1020001.JPG",
+        "CARD1/DCIM/102_PANA/P1020004.jpeg"
+      ]
+    }
+  ]
+}
