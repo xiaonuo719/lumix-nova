@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 
 dist/
+
+.tmp/
+stage1/*raw*.json*
+stage1/*raw*.log
