@@ -7,13 +7,19 @@ mount -t sysfs sysfs /sys
 trap 'poweroff -f' EXIT
 set -e
 hostname nova-lab
+uname -srmo
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
+# Control case: neither a radio service nor a preconfigured AWDL link.
+if nova-send -seconds 1 /src.jpg </dev/null >/tmp/no-link 2>&1; then exit 1; fi
+cat /tmp/no-link
+grep -Eq '发现设备失败|未发现接收设备' /tmp/no-link
+echo NO_LINK_PASS
 insmod /veth.ko
 ip link add awdl0 type veth
 ip link set awdl0 up
 ip link set veth0 up
 sleep 2
 ip addr
-export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 owly receive --iface veth0 --json --name NovaTest --accept --dir /received &
 sleep 2
 mkdir -p /card1/DCIM/100 /card2/DCIM/101

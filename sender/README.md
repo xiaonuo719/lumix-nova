@@ -46,3 +46,15 @@ PATH="$PWD:$PATH" ./nova-send -dcim /media/card1/DCIM /media/card2/DCIM
 进度源是 Owly 0.5.0 的标准错误输出，按传输数据量计算，与照片大小之和可能不同。后端格式改变时可能没有进度。达到 100% 只代表发送字节进度，最终仍须核对接收端。
 
 在源码 sender 目录完成 ARM64 两项构建后运行 make bundle 即可打包。使用 BUNDLE 指向压缩包执行 bash integration/vm.sh 可复测包内发送程序。
+
+## 4.19 与 6.1 对照验证
+
+沿用上面的 ARM_ROOT、QEMU_ARM 和包路径，在 sender 目录执行。vm419.sh 用 dpkg-deb 临时提取 Debian 4.19.118 内核和 veth，支持用 KERNEL_DEB 指向已缓存的同一安装包。校验值锁定复测版本。
+
+```sh
+export BUNDLE="$PWD/../dist/nova-send-0.3-linux-arm64.tar.gz"
+bash integration/vm419.sh
+bash integration/vm.sh
+```
+
+2026-12-30 两组均在 QEMU virt、四核 Cortex-A53、768 MiB、无外置网卡条件下通过。关闭系统总线且没有 awdl0 时发现设备失败（NO_LINK_PASS）。创建 veth 后，双卡选片、进度和两张 JPEG 逐字节比对通过（ARM64_NOVA_PASS）。这里的 awdl0 只是接口名。没有运行松下 Linux 4.19.124、原厂根文件系统、RTOS 或真实无线驱动。内存大小是实验参数。

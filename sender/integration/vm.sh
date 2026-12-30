@@ -22,6 +22,7 @@ ffmpeg -v error -f lavfi -i testsrc2=s=6000x4000:d=0.1 -frames:v 1 -q:v 2 "$root
 ffmpeg -v error -f lavfi -i testsrc2=s=800x600:d=0.1 -frames:v 1 -q:v 3 "$root/second JPG.jpeg"
 (cd "$root"; find . -print0 | cpio -0 -o --quiet --owner=0:0 --format=newc) > "$root.cpio"
 trap 'rm -rf "$root"; rm -f "$root.cpio"' EXIT
-timeout 120 "$QEMU_ARM" -machine virt -cpu cortex-a53 -m 768 -smp 2 -nographic -no-reboot -nodefaults -serial stdio -nic none -kernel "$ARM_ROOT"/boot/vmlinuz-* -initrd "$root.cpio" -append 'console=ttyAMA0 panic=1 quiet rdinit=/init' | tee "$root/result"
+timeout 120 "$QEMU_ARM" -machine virt -cpu cortex-a53 -m 768 -smp 4 -nographic -no-reboot -nodefaults -serial stdio -nic none -kernel "$ARM_ROOT"/boot/vmlinuz-* -initrd "$root.cpio" -append 'console=ttyAMA0 panic=1 quiet rdinit=/init' | tee "$root/result"
 grep -q ARM64_NOVA_PASS "$root/result"
 grep -q '已发送 100%' "$root/result"
+grep -q NO_LINK_PASS "$root/result"
