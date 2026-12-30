@@ -1,0 +1,179 @@
+diff --git a/crates/owly-airdrop/src/proto/sender.rs b/crates/owly-airdrop/src/proto/sender.rs
+index ffe67c8..5991466 100644
+--- a/crates/owly-airdrop/src/proto/sender.rs
++++ b/crates/owly-airdrop/src/proto/sender.rs
+@@ -387,7 +387,7 @@ impl Transfer {
+     pub fn timeout(&mut self) {
+         match self.state {
+             // ASK-2a: an unanswered `/Ask` is a decline.
+-            State::Asking => self.finish(Outcome::Declined),
++            State::Asking => self.finish(Outcome::Failed("ask timeout".into())),
+             State::Uploading | State::AwaitingResult => {
+                 self.finish(Outcome::Failed("timed out".into()))
+             }
+@@ -408,15 +408,9 @@ impl Transfer {
+         }
+     }
+ 
+-    /// A failure while asking is a decline, whatever caused it (ASK-1).
+     fn failure(&self, reason: String) -> Outcome {
+-        if self.state == State::Asking {
+-            Outcome::Declined
+-        } else {
+-            Outcome::Failed(reason)
+-        }
++        Outcome::Failed(reason)
+     }
+-
+     fn response(&mut self, response: Response) {
+         match self.state {
+             State::Asking if response.status == 200 => {
+@@ -435,7 +429,8 @@ impl Transfer {
+                     )));
+                 }
+             }
+-            State::Asking => self.finish(Outcome::Declined),
++            State::Asking if matches!(response.status, 401 | 403) => self.finish(Outcome::Declined),
++            State::Asking => self.finish(Outcome::Failed(format!("ask HTTP {}", response.status))),
+             // A receiver may answer before the body is all sent, typically
+             // to refuse it.
+             State::Uploading | State::AwaitingResult if response.status == 200 => {
+@@ -526,9 +521,9 @@ mod tests {
+ 
+     // spec: ASK-1
+     #[test]
+-    fn anything_but_200_is_a_decline() {
++    fn only_explicit_refusal_is_a_decline() {
+         let config = Config::new("Test", "0123456789ab");
+-        for reply in [response(403, b""), response(500, b"")] {
++        for reply in [response(403, b""), response(401, b"")] {
+             let mut t = Transfer::new(&config, "ID", &file_offer(), Some((Compressor::Gzip, 10)));
+             drain(&mut t);
+             t.receive(&reply);
+@@ -536,10 +531,16 @@ mod tests {
+         }
+         let mut t = Transfer::new(&config, "ID", &file_offer(), Some((Compressor::Gzip, 10)));
+         t.receive_eof();
+-        assert_eq!(drain(&mut t).last(), Some(&Action::Done(Outcome::Declined)));
++        assert!(matches!(
++            drain(&mut t).last(),
++            Some(Action::Done(Outcome::Failed(_)))
++        ));
+         let mut t = Transfer::new(&config, "ID", &file_offer(), Some((Compressor::Gzip, 10)));
+         t.timeout();
+-        assert_eq!(drain(&mut t).last(), Some(&Action::Done(Outcome::Declined)));
++        assert!(matches!(
++            drain(&mut t).last(),
++            Some(Action::Done(Outcome::Failed(_)))
++        ));
+     }
+ 
+     // spec: ASK-2a
+diff --git a/crates/owly-cli/src/airdrop.rs b/crates/owly-cli/src/airdrop.rs
+index c42bee2..922c152 100644
+--- a/crates/owly-cli/src/airdrop.rs
++++ b/crates/owly-cli/src/airdrop.rs
+@@ -209,7 +209,16 @@ pub async fn browse(bus: Option<&str>, args: BrowseArgs) -> Result<ExitCode, Str
+ 
+ /// `owly send`.
+ pub async fn send(bus: Option<&str>, args: SendArgs) -> Result<ExitCode, String> {
+-    send_inner(bus, args).await.map_err(|e| e.to_string())
++    Ok(match send_inner(bus, args).await {
++        Ok(code) => code,
++        Err(e) => {
++            eprintln!(
++                "{}",
++                serde_json::json!({"error":"transport","reason":e.to_string()})
++            );
++            ExitCode::from(2)
++        }
++    })
+ }
+ 
+ async fn send_inner(bus: Option<&str>, args: SendArgs) -> io::Result<ExitCode> {
+@@ -308,10 +317,12 @@ async fn send_inner(bus: Option<&str>, args: SendArgs) -> io::Result<ExitCode> {
+             ExitCode::SUCCESS
+         }
+         Outcome::Declined => {
++            eprintln!("{}", serde_json::json!({"error":"declined"}));
+             println!("declined");
+             ExitCode::from(1)
+         }
+         Outcome::Failed(reason) => {
++            eprintln!("{}", serde_json::json!({"error":"failed","reason":reason}));
+             println!("failed: {reason}");
+             ExitCode::from(2)
+         }
+diff --git a/crates/owly-airdrop/tests/loopback.rs b/crates/owly-airdrop/tests/loopback.rs
+index 10aa7f3..0698d4c 100644
+--- a/crates/owly-airdrop/tests/loopback.rs
++++ b/crates/owly-airdrop/tests/loopback.rs
+@@ -316,7 +316,7 @@ veth_test! {
+             .send(veth.to_b(PORT), &Payload::Urls(vec!["https://example.com".into()]), RECEIVER_FLAGS, None)
+             .await
+             .unwrap();
+-        assert_eq!(outcome, Outcome::Declined);
++        assert_eq!(outcome, Outcome::Failed("ask timeout".into()));
+         let waited = started.elapsed();
+         assert!(waited > Duration::from_secs(15) && waited < Duration::from_secs(30), "{waited:?}");
+     }
+diff --git a/crates/owly-airdrop/src/proto/sender.rs b/crates/owly-airdrop/src/proto/sender.rs
+index 42a2e5c..27a3354 100644
+--- a/crates/owly-airdrop/src/proto/sender.rs
++++ b/crates/owly-airdrop/src/proto/sender.rs
+@@ -386,7 +386,7 @@ impl Transfer {
+ 
+     pub fn timeout(&mut self) {
+         match self.state {
+-            // ASK-2a: an unanswered `/Ask` is a decline.
++            // Only an explicit refusal is a decline.
+             State::Asking => self.finish(Outcome::Failed("ask timeout".into())),
+             State::Uploading | State::AwaitingResult => {
+                 self.finish(Outcome::Failed("timed out".into()))
+@@ -522,8 +522,33 @@ mod tests {
+ 
+     // spec: ASK-1
+     #[test]
++    fn nova_response_limits() {
++        for (seconds, expected) in [(1, 30), (250, 50), (999, 120)] {
++            let config = Config::new("Test", "0123456789ab");
++            let mut t = Transfer::new(&config, "ID", &file_offer(), Some((Compressor::Gzip, 10)));
++            drain(&mut t);
++            t.receive(b"HTTP/1.1 100 Continue\r\n\r\n");
++            t.receive(&response(200, b""));
++            drain(&mut t);
++            t.upload_elapsed(Duration::from_secs(seconds));
++            assert_eq!(
++                drain(&mut t),
++                vec![Action::SetTimer(Some(Duration::from_secs(expected)))]
++            );
++        }
++    }
++    #[test]
+     fn only_explicit_refusal_is_a_decline() {
+         let config = Config::new("Test", "0123456789ab");
++        for code in [408, 500, 504] {
++            let mut t = Transfer::new(&config, "ID", &file_offer(), Some((Compressor::Gzip, 10)));
++            drain(&mut t);
++            t.receive(&response(code, b""));
++            assert!(matches!(
++                drain(&mut t).last(),
++                Some(Action::Done(Outcome::Failed(_)))
++            ));
++        }
+         for reply in [response(403, b""), response(401, b"")] {
+             let mut t = Transfer::new(&config, "ID", &file_offer(), Some((Compressor::Gzip, 10)));
+             drain(&mut t);
+diff --git a/crates/owly-cli/src/airdrop.rs b/crates/owly-cli/src/airdrop.rs
+index 922c152..f3128da 100644
+--- a/crates/owly-cli/src/airdrop.rs
++++ b/crates/owly-cli/src/airdrop.rs
+@@ -302,7 +302,7 @@ async fn send_inner(bus: Option<&str>, args: SendArgs) -> io::Result<ExitCode> {
+         while let Some(event) = updates.recv().await {
+             match event {
+                 Event::Accepted => eprintln!("accepted"),
+-                Event::Progress(p) => eprint!("\r{} / {} bytes", p.sent, p.total),
++                Event::Progress(p) => eprint!("{} / {} bytes\r", p.sent, p.total),
+             }
+         }
+         eprintln!();

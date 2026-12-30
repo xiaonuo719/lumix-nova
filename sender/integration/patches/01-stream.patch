@@ -1,0 +1,318 @@
+diff --git a/crates/owly-airdrop/src/driver/sender.rs b/crates/owly-airdrop/src/driver/sender.rs
+index 17c610c..0a6fc84 100644
+--- a/crates/owly-airdrop/src/driver/sender.rs
++++ b/crates/owly-airdrop/src/driver/sender.rs
+@@ -2,8 +2,7 @@
+ //! one fresh TLS connection (HTTP-1), running a
+ //! [`proto::sender::Transfer`](crate::proto::sender::Transfer).
+ //!
+-//! The archive is compressed into a temporary file before the `/Ask`, so the
+-//! upload can carry a `Content-Length` like Finder's (UP-1a).
++//! Plan file entries before asking. Encode only after acceptance.
+ 
+ use std::fs::File;
+ use std::io::{self, Read, Seek, Write};
+@@ -40,7 +39,7 @@ pub enum Payload {
+     Urls(Vec<String>),
+ }
+ 
+-/// Upload progress, in bytes of the compressed body.
++/// Upload progress, in bytes of source data.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct Progress {
+     pub sent: u64,
+@@ -119,17 +118,16 @@ impl Sender {
+             Payload::Urls(urls) => (Offer::Urls(urls.clone()), None),
+             Payload::Files(paths) => {
+                 let paths = paths.clone();
+-                let (offer, file, len) =
+-                    tokio::task::spawn_blocking(move || prepare(&paths, compressor))
+-                        .await
+-                        .map_err(io::Error::other)??;
++                let (offer, file, len) = tokio::task::spawn_blocking(move || plan(&paths))
++                    .await
++                    .map_err(io::Error::other)??;
+                 (offer, Some((file, len)))
+             }
+         };
+         let transfer_id = uuid_v4()?;
+         let body = archive.as_ref().map(|(_, len)| (compressor, *len));
+         let mut transfer = Transfer::new(&self.config, &transfer_id, &offer, body);
+-        let mut archive = archive.map(|(file, _)| tokio::fs::File::from_std(file));
++        let mut archive = archive;
+ 
+         let mut tls = self.connect(addr).await?;
+         let mut buf = vec![0; 16 << 10];
+@@ -152,16 +150,9 @@ impl Sender {
+                         }
+                     }
+                     Action::SendUpload(head) => {
+-                        let file = archive.as_mut().expect("a file share has an archive");
+-                        match upload(&mut tls, &head, file, events.as_ref()).await {
+-                            Ok(()) => transfer.upload_sent(),
+-                            Err(e) => {
+-                                // The receiver may have refused and closed;
+-                                // its response, if any, says why.
+-                                tracing::debug!("upload write failed: {e}");
+-                                transfer.upload_sent();
+-                            }
+-                        }
++                        let (plan, total) = archive.take().expect("file share");
++                        upload(&mut tls, &head, plan, total, compressor, events.as_ref()).await?;
++                        transfer.upload_sent();
+                     }
+                     Action::Done(outcome) => {
+                         let _ = tls.shutdown().await;
+@@ -204,27 +195,77 @@ async fn read_response<S: AsyncReadExt + Unpin>(stream: &mut S) -> io::Result<se
+     }
+ }
+ 
++struct Pipe(
++    mpsc::Sender<(Vec<u8>, u64)>,
++    std::sync::Arc<std::sync::atomic::AtomicU64>,
++);
++impl Write for Pipe {
++    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
++        let n = b.len().min(128 << 10);
++        if n > 0 {
++            self.0
++                .blocking_send((
++                    b[..n].to_vec(),
++                    self.1.load(std::sync::atomic::Ordering::Relaxed),
++                ))
++                .map_err(|_| io::ErrorKind::BrokenPipe)?;
++        }
++        Ok(n)
++    }
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
+ async fn upload<S: AsyncWriteExt + Unpin>(
+     stream: &mut S,
+     head: &[u8],
+-    file: &mut tokio::fs::File,
++    plan: Plan,
++    total: u64,
++    compressor: Compressor,
+     events: Option<&mpsc::UnboundedSender<Event>>,
+ ) -> io::Result<()> {
+-    let total = file.metadata().await?.len();
+     write(stream, head).await?;
+-    let mut buf = vec![0; 64 << 10];
+-    let mut sent = 0;
+-    loop {
+-        let n = file.read(&mut buf).await?;
+-        if n == 0 {
+-            break;
++    let (tx, mut rx) = mpsc::channel(2);
++    let producer = tokio::task::spawn_blocking(move || {
++        let count = std::sync::Arc::default();
++        let pipe = Pipe(tx, std::sync::Arc::clone(&count));
++        plan.encode(compressor, pipe, count)
++    });
++    let mut size = 64 << 10;
++    let mut fast = 0;
++    while let Some((block, raw)) = rx.recv().await {
++        let mut rest = block.as_slice();
++        while !rest.is_empty() {
++            let n = size.min(rest.len());
++            let start = Instant::now();
++            write(stream, &crate::proto::http::chunk(&rest[..n])).await?;
++            rest = &rest[n..];
++            let dt = start.elapsed();
++            if dt > Duration::from_millis(80) {
++                size = (size / 2).max(4096);
++                fast = 0;
++            } else if dt <= Duration::from_millis(10) {
++                fast += 1;
++                if fast == 4 {
++                    size = (size * 2).min(64 << 10);
++                    fast = 0;
++                }
++            } else {
++                fast = 0;
++            }
+         }
+-        write(stream, &buf[..n]).await?;
+-        sent += n as u64;
+-        if let Some(events) = events {
+-            let _ = events.send(Event::Progress(Progress { sent, total }));
++        if let Some(tx) = events {
++            let _ = tx.send(Event::Progress(Progress {
++                sent: raw.min(total.saturating_sub(1)),
++                total,
++            }));
+         }
+     }
++    producer.await.map_err(io::Error::other)??;
++    write(stream, b"0\r\n\r\n").await?;
++    if let Some(tx) = events {
++        let _ = tx.send(Event::Progress(Progress { sent: total, total }));
++    }
+     Ok(())
+ }
+ 
+@@ -272,6 +313,40 @@ fn uuid_v4() -> io::Result<String> {
+ /// Builds the `/Ask` offer for `paths` and compresses their archive into a
+ /// temporary file, returning it rewound with its length.
+ pub fn prepare(paths: &[PathBuf], compressor: Compressor) -> io::Result<(Offer, File, u64)> {
++    // Retain the upstream vector-test helper. The sender never calls it.
++    let (offer, plan, _) = plan(paths)?;
++    let mut spool = tempfile::tempfile()?;
++    plan.encode(compressor, &mut spool, Default::default())?;
++    let len = spool.stream_position()?;
++    spool.rewind()?;
++    Ok((offer, spool, len))
++}
++#[derive(Default)]
++struct Plan(Vec<(Entry, Option<File>)>);
++impl Plan {
++    fn entry(&mut self, entry: &Entry, data: Option<File>) -> io::Result<()> {
++        self.0.push((entry.clone(), data));
++        Ok(())
++    }
++    fn encode(
++        self,
++        compressor: Compressor,
++        out: impl Write,
++        count: std::sync::Arc<std::sync::atomic::AtomicU64>,
++    ) -> io::Result<()> {
++        let mut writer = ArchiveWriter {
++            encoder: Encoder::new(compressor, Compression::fast()),
++            out: io::BufWriter::with_capacity(128 << 10, out),
++            ino: 1,
++            count,
++        };
++        for (entry, mut f) in self.0 {
++            writer.entry(&entry, f.as_mut().map(|f| f as &mut dyn Read))?;
++        }
++        writer.finish()
++    }
++}
++fn plan(paths: &[PathBuf]) -> io::Result<(Offer, Plan, u64)> {
+     let mut items = Vec::new();
+     for path in paths {
+         let name = path
+@@ -288,12 +363,8 @@ pub fn prepare(paths: &[PathBuf], compressor: Compressor) -> io::Result<(Offer,
+         return Err(invalid("nothing to send".into()));
+     }
+ 
+-    let mut spool = tempfile::tempfile()?;
+-    let mut writer = ArchiveWriter {
+-        encoder: Encoder::new(compressor, Compression::fast()),
+-        out: io::BufWriter::new(&mut spool),
+-        ino: 1,
+-    };
++    let mut writer = Plan::default();
++    let mut total = 0u64;
+     // UP-2a: the root entry first.
+     writer.entry(
+         &dir_entry(".", mtime(&std::fs::metadata(&items[0].1)?)),
+@@ -313,6 +384,9 @@ pub fn prepare(paths: &[PathBuf], compressor: Compressor) -> io::Result<(Offer,
+                 path.display()
+             )));
+         };
++        total = total
++            .checked_add(size)
++            .ok_or_else(|| invalid("size overflow".into()))?;
+         files.push(AskFile {
+             name: name.clone(),
+             file_type: sender::uti(name, meta.is_dir()).into(),
+@@ -321,10 +395,7 @@ pub fn prepare(paths: &[PathBuf], compressor: Compressor) -> io::Result<(Offer,
+             is_directory: meta.is_dir(),
+         });
+     }
+-    writer.finish()?;
+-    let len = spool.stream_position()?;
+-    spool.rewind()?;
+-    Ok((Offer::Files(files), spool, len))
++    Ok((Offer::Files(files), writer, total))
+ }
+ 
+ fn invalid(message: String) -> io::Error {
+@@ -372,6 +443,7 @@ pub fn dir_entry(name: &str, mtime: u64) -> Entry {
+ struct ArchiveWriter<W: Write> {
+     encoder: Encoder,
+     out: W,
++    count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+     ino: u32,
+ }
+ 
+@@ -394,13 +466,16 @@ impl<W: Write> ArchiveWriter<W> {
+                     ));
+                 }
+                 left -= n as u64;
++                self.count
++                    .fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+                 let compressed = self.encoder.write(&buf[..n]);
+                 self.out.write_all(&compressed)?;
+             }
+         }
+         Ok(())
+     }
+-
++}
++impl Plan {
+     fn file(&mut self, path: &Path, name: &str, meta: &std::fs::Metadata) -> io::Result<()> {
+         if meta.len() > cpio::ODC_MAX_SIZE {
+             return Err(invalid(format!(
+@@ -408,11 +483,12 @@ impl<W: Write> ArchiveWriter<W> {
+                 path.display()
+             )));
+         }
+-        let mut file = File::open(path)?;
+-        self.entry(
+-            &file_entry(name, meta.len(), 0, mtime(meta)),
+-            Some(&mut file),
+-        )
++        let file = File::open(path)?;
++        let current = file.metadata()?;
++        if !current.is_file() || current.len() != meta.len() {
++            return Err(invalid("source changed".into()));
++        }
++        self.entry(&file_entry(name, meta.len(), 0, mtime(meta)), Some(file))
+     }
+ 
+     /// A directory and everything under it, in name order. Symlinks and
+@@ -440,7 +516,8 @@ impl<W: Write> ArchiveWriter<W> {
+         }
+         Ok(total)
+     }
+-
++}
++impl<W: Write> ArchiveWriter<W> {
+     fn finish(mut self) -> io::Result<()> {
+         let trailer = self.encoder.write(&cpio::odc_trailer());
+         self.out.write_all(&trailer)?;
+diff --git a/crates/owly-airdrop/src/proto/sender.rs b/crates/owly-airdrop/src/proto/sender.rs
+index d2f990c..2688790 100644
+--- a/crates/owly-airdrop/src/proto/sender.rs
++++ b/crates/owly-airdrop/src/proto/sender.rs
+@@ -139,10 +139,10 @@ pub fn upload_head(transfer_id: &str, compressor: Compressor, len: u64) -> Vec<u
+         Path::Upload,
+         &[
+             ("TransferID", transfer_id),
+-            ("TotalBytes", "0"),
++            ("TotalBytes", &len),
+             ("Content-Type", compressor.content_type()),
+             ("Connection", "keep-alive"),
+-            ("Content-Length", &len),
++            ("Transfer-Encoding", "chunked"),
+         ],
+     )
+ }
+diff --git a/crates/owly-airdrop/src/proto/sender.rs b/crates/owly-airdrop/src/proto/sender.rs
+index 5991466..42a2e5c 100644
+--- a/crates/owly-airdrop/src/proto/sender.rs
++++ b/crates/owly-airdrop/src/proto/sender.rs
+@@ -510,7 +510,8 @@ mod tests {
+             .unwrap()
+             .unwrap();
+         assert_eq!(head.headers.get("TransferID"), Some("ID"));
+-        assert_eq!(head.body, BodyKind::Length(10));
++        assert_eq!(head.body, BodyKind::Chunked);
++        assert_eq!(head.headers.get("TotalBytes"), Some("10"));
+         t.upload_sent();
+         t.receive(&response(200, b""));
+         assert_eq!(

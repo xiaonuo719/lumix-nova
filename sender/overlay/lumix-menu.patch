@@ -1,0 +1,53 @@
+--- a/device/Makefile
++++ b/device/Makefile
+@@ -8 +8 @@
+-COMMON = src/lxbase.c src/lxfont.c src/lxgfx.c src/lxnative.c src/lxmenu.c ../core.c ../plugins/thirds.c ../plugins/rec_border.c
++COMMON = src/lxbase.c src/lxfont.c src/lxgfx.c src/lxnative.c src/lxmenu.c ../core.c ../plugins/thirds.c ../plugins/rec_border.c ../plugins/nova.c
+--- a/device/src/lxmenu.c
++++ b/device/src/lxmenu.c
+@@ -1,0 +2 @@
++#include "plugins/nova.h"
+@@ -69 +70 @@
+-enum { X_THIRDS, X_BORDER, X_WAVEFORM, X_VECTOR, X_FALSE, X_RECORDING, X_FULLSCREEN, X_THEME, X_ACCENT };
++enum { X_THIRDS, X_BORDER, X_NOVA, X_WAVEFORM, X_VECTOR, X_FALSE, X_RECORDING, X_FULLSCREEN, X_THEME, X_ACCENT };
+@@ -79,0 +81 @@
++    {"nova", "Nova 传输进度", "预览 50% 进度条。录像时隐藏。此开关不会读取或发送照片。", "来源：Nova 插件 · 离线预览", EXT_TOGGLE, 0, 0},
+@@ -92 +94 @@
+-    {"监看辅助", X_THIRDS, 5}, {"取景预览", X_RECORDING, 2}, {"外观", X_THEME, 2},
++    {"监看辅助", X_THIRDS, 6}, {"取景预览", X_RECORDING, 2}, {"外观", X_THEME, 2},
+@@ -252,0 +255,13 @@
++        if (row.ref == X_NOVA) {
++            nova_reset();
++            if (m->values[X_NOVA]) {
++                const char *const sample[] = {"search", "select", "request", "accepted", "progress 50"};
++                for (unsigned i = 0; i < sizeof sample / sizeof sample[0]; ++i) {
++                    if (!nova_update(sample[i])) {
++                        nova_reset();
++                        m->values[X_NOVA] = 0;
++                        break;
++                    }
++                }
++            }
++        }
+@@ -269,0 +285,2 @@
++    if (lx_register(&m->core, &nova) != LX_OK) return false;
++    nova_reset();
+@@ -316,0 +334,2 @@
++    lx_text_str(&t, "\tnova="); lx_text_u32(&t, m->values[X_NOVA]);
++    lx_text_str(&t, "\tnova_rects="); lx_text_u32(&t, (uint32_t)m->core.slots[X_NOVA].layer.count);
+@@ -665 +684,3 @@
+-    if (lx_enable(&m->core, thirds.id, m->values[X_THIRDS]) && lx_enable(&m->core, rec_border.id, m->values[X_BORDER])) lx_render(&m->core, frame);
++    if (lx_enable(&m->core, thirds.id, m->values[X_THIRDS]) &&
++        lx_enable(&m->core, rec_border.id, m->values[X_BORDER]) &&
++        lx_enable(&m->core, nova.id, m->values[X_NOVA])) lx_render(&m->core, frame);
+@@ -850 +871 @@
+-        lx_text_init(&tv, tiles[1][1], sizeof tiles[1][1]); lx_text_u32(&tv, m->values[X_THIRDS] + m->values[X_BORDER]); lx_text_str(&tv, " / 2");
++        lx_text_init(&tv, tiles[1][1], sizeof tiles[1][1]); lx_text_u32(&tv, m->values[X_THIRDS] + m->values[X_BORDER] + m->values[X_NOVA]); lx_text_str(&tv, " / 3");
+@@ -881 +902 @@
+-        lx_text_str(&tc, "已启用 "); lx_text_u32(&tc, m->values[X_THIRDS] + m->values[X_BORDER]); lx_text_str(&tc, " / 2 项插件 · 原厂 ");
++        lx_text_str(&tc, "已启用 "); lx_text_u32(&tc, m->values[X_THIRDS] + m->values[X_BORDER] + m->values[X_NOVA]); lx_text_str(&tc, " / 3 项插件 · 原厂 ");
+--- a/device/src/lxmenu.h
++++ b/device/src/lxmenu.h
+@@ -18 +18 @@
+-enum { LX_THEMES = 8, LX_EXT_ROWS = 9 };
++enum { LX_THEMES = 8, LX_EXT_ROWS = 10 };

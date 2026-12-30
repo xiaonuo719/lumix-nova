@@ -3,7 +3,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"io"
+	"nova/sender/ble"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -27,7 +27,10 @@ func printable(s string) bool {
 	return len(s) <= 256 && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
 }
 
-func parse(src io.Reader) ([]receiver, error) {
+func parse(src io.Reader, quick bool) ([]receiver, error) {
+	return parseDiscovery(src, quick, nil)
+}
+func parseDiscovery(src io.Reader, quick bool, first func()) ([]receiver, error) {
 	var peers []receiver
 	seen := make(map[string]string)
 	scanner := bufio.NewScanner(src)
@@ -48,8 +51,14 @@ func parse(src io.Reader) ([]receiver, error) {
 			}
 			continue
 		}
+		if len(peers) == 0 && first != nil {
+			first()
+		}
 		seen[p.ID] = p.Name
 		peers = append(peers, p)
+		if quick {
+			break
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -95,24 +104,62 @@ func inspect(path string) (photo, error) {
 	return photo{abs, info, cfg.Width, cfg.Height}, nil
 }
 
-// Owly exposes JSON Lines for discovery; send only has a process exit status.
-func browse(ctx context.Context, bin string, seconds int) ([]receiver, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds+5)*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "browse", "--json", "--seconds", fmt.Sprint(seconds))
-	cmd.WaitDelay = 2 * time.Second
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("发现设备失败，请检查 Owly 和无线会话: %w", err)
+var browseStopGrace = 1500 * time.Millisecond
+
+func stopCmd(cmd *exec.Cmd, grace time.Duration, ctx context.Context) error {
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+	case <-ctx.Done():
 	}
-	return parse(&buf)
+	_ = cmd.Process.Kill()
+	return <-done
 }
 
-var errDeclined = errors.New("对方拒绝接收，未重试")
+// Owly exposes JSON Lines for discovery; send only has a process exit status.
+func browse(ctx context.Context, bin string, seconds int, quick bool) ([]receiver, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds+5)*time.Second)
+	defer cancel()
+	cmd := backend(ctx, bin, "browse", "--json", "--seconds", fmt.Sprint(seconds))
+	cmd.WaitDelay = 2 * time.Second
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	stopClose := context.AfterFunc(ctx, func() { _ = pipe.Close() })
+	peers, readErr := parseDiscovery(pipe, quick, settings(ctx).discovered)
+	stopClose()
+	early := quick && readErr == nil
+	var waitErr error
+	if early {
+		waitErr = stopCmd(cmd, browseStopGrace, ctx)
+	} else {
+		if readErr != nil {
+			_ = cmd.Process.Kill()
+		}
+		waitErr = cmd.Wait()
+	}
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	if !early && waitErr != nil && (readErr == nil || cmd.ProcessState != nil && cmd.ProcessState.Exited()) {
+		return nil, fmt.Errorf("发现设备失败，请检查 Owly 和无线会话: %w", waitErr)
+	}
+	return peers, readErr
+}
+
+var errCancelled = errors.New("已取消")
+
+var errDeclined = errors.New("未收到接收确认，接收端拒绝请求，未重试")
 
 func selectPhotos(paths []string) ([]photo, error) {
 	if len(paths) == 0 {
@@ -155,28 +202,48 @@ func send(ctx context.Context, bin string, photos []photo, to receiver, timeout 
 	// Only acceptance and strictly increasing byte counts extend the idle window.
 	timer := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
 	defer timer.Stop()
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stderr = &progress{out: out, touch: func() { timer.Reset(timeout) }}
+	cmd := backend(ctx, bin, args...)
+	meter := &progress{onAccept: settings(ctx).accepted, onComplete: func(elapsed time.Duration) {
+		timer.Reset(max(timeout, min(120*time.Second, max(30*time.Second, elapsed/5))+5*time.Second))
+	}, out: out, started: time.Now(), touch: func() { timer.Reset(timeout) }}
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Run(); err != nil {
+	cmd.Stderr = meter
+	err := cmd.Run()
+	if !meter.acceptedAt.IsZero() {
+		fmt.Fprintf(out, "接受后至发送命令结束用时 %v\n", time.Since(meter.acceptedAt).Round(time.Millisecond))
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
+		detail := meter.summary()
 		var status *exec.ExitError
 		if errors.As(err, &status) && status.ExitCode() == 1 {
+			if detail != "" {
+				return fmt.Errorf("%w（后端日志: %s）", errDeclined, detail)
+			}
 			return errDeclined
+		}
+		if detail != "" {
+			return fmt.Errorf("Owly 未正常完成，接收结果未知（后端日志: %s）: %w", detail, err)
 		}
 		return fmt.Errorf("Owly 未正常完成，接收结果未知: %w", err)
 	}
 	return nil
 }
 
-func run(ctx context.Context, bin string, photos []photo, scanner *bufio.Scanner, out io.Writer, seconds int, timeout time.Duration) error {
+func run(ctx context.Context, bin string, photos []photo, scanner controls, out io.Writer, seconds int, timeout time.Duration, quick bool) error {
 	for _, p := range photos {
 		fmt.Fprintf(out, "照片 %q · %d×%d · %d 字节\n", filepath.Base(p.path), p.width, p.height, p.info.Size())
 	}
+	emit(out, "search")
 	fmt.Fprintln(out, "查找附近接收设备…")
-	peers, err := browse(ctx, bin, seconds)
+	start := time.Now()
+	peers, err := browse(ctx, bin, seconds, quick)
+	fmt.Fprintf(out, "发现阶段用时 %v\n", time.Since(start).Round(time.Millisecond))
+	if quick && err == nil {
+		fmt.Fprintln(out, "只列出首个响应设备。请核对名称与标识，设备不符请取消。")
+	}
 	if err != nil {
 		return err
 	}
@@ -184,59 +251,65 @@ func run(ctx context.Context, bin string, photos []photo, scanner *bufio.Scanner
 		fmt.Fprintf(out, "%d. %q [%s]\n", i+1, r.Name, r.ID)
 	}
 
-	fmt.Fprint(out, "选择序号，回车取消 > ")
-	if !scanner.Scan() {
-		return errors.New("已取消")
+	emit(out, "select")
+	r, err := scanner.destination(peers, out)
+	if err != nil {
+		return err
 	}
-	choice := strings.TrimSpace(scanner.Text())
-	for i, r := range peers {
-		if choice != fmt.Sprint(i+1) {
-			continue
-		}
-		fmt.Fprintf(out, "将 %d 张原图（含原始元数据）发给 %q [%s]，输入 YES 确认 > ", len(photos), r.Name, r.ID)
-		if !scanner.Scan() || scanner.Text() != "YES" {
-			return errors.New("已取消")
-		}
-		fmt.Fprintln(out, "已请求 Owly 发送，请查看接收端。")
-		if err = send(ctx, bin, photos, r, timeout, out); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				return fmt.Errorf("投送长时间无进展，请核对接收结果，未自动重试: %w", err)
-			}
-			return err
-		}
-		fmt.Fprintln(out, "Owly 报告投送完成。请在接收端确认文件。")
-		return nil
+	fmt.Fprintf(out, "将 %d 张原图（含原始元数据）发给 %q [%s]，", len(photos), r.Name, r.ID)
+	if !scanner.confirm(out) {
+		return errCancelled
 	}
-	return errors.New("未选择有效设备")
+	emit(out, "request")
+	fmt.Fprintln(out, "已请求 Owly 发送，请查看接收端。")
+	if err = send(ctx, bin, photos, r, timeout, out); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("投送长时间无进展，请核对接收结果，未自动重试: %w", err)
+		}
+		return err
+	}
+	fmt.Fprintln(out, "Owly 报告投送完成。请在接收端确认文件。")
+	return nil
 }
 
 func main() {
+	status := flag.Bool("status", false, "标准输出只写图层事件，提示改用标准错误")
+	quick := flag.Bool("quick", false, "首个设备响应后停止搜索，仍需选择和确认")
 	seconds := flag.Int("seconds", 10, "发现时长（秒，1–60）")
 	timeout := flag.Duration("timeout", 90*time.Second, "等待接受或字节数增长的最长时间")
 	radio := flag.Bool("radio", false, "由 Nova 临时管理 Owly 无线会话，可能中断普通 Wi-Fi")
 	dcim := flag.Bool("dcim", false, "从一个或多个 DCIM 目录选片")
+	keys := flag.Bool("keys", false, "逐行按键输入 up/down/ok/next/back")
 	flag.Parse()
 	if flag.NArg() < 1 || *seconds < 1 || *seconds > 60 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "nova-send [-dcim] [-radio] [-seconds 10] [-timeout 90s] photo.JPG ...")
+		fmt.Fprintln(os.Stderr, "nova-send [-keys] [-status] [-quick] [-dcim] [-radio] [-seconds 10] [-timeout 90s] photo.JPG ...")
 		os.Exit(2)
 	}
-	if err := session(*dcim, *radio, flag.Args(), *seconds, *timeout); err != nil {
+	var out io.Writer = os.Stdout
+	if *status {
+		out = statusOutput{Writer: os.Stderr, stream: os.Stdout}
+	}
+	if err := session(*keys, *dcim, *radio, flag.Args(), *seconds, *timeout, *quick, out); err != nil {
+		if errors.Is(err, errCancelled) {
+			emit(out, "cancel")
+		} else {
+			emit(out, "error")
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	emit(out, "complete")
 }
 
-func session(dcim, manage bool, paths []string, seconds int, timeout time.Duration) error {
-	scanner := bufio.NewScanner(os.Stdin)
+func session(keys, dcim, manage bool, paths []string, seconds int, timeout time.Duration, quick bool, out io.Writer) error {
+	scanner := controls{bufio.NewScanner(os.Stdin), keys}
+	var source PhotoSource = fileSource(paths)
 	if dcim {
-		list, err := catalog(paths)
-		if err != nil {
-			return err
-		}
-		paths, err = pick(list, scanner, os.Stdout)
-		if err != nil {
-			return err
-		}
+		source = dcimSource(paths)
+	}
+	paths, err := source.Select(scanner, out)
+	if err != nil {
+		return err
 	}
 	photos, err := selectPhotos(paths)
 	if err != nil {
@@ -246,27 +319,57 @@ func session(dcim, manage bool, paths []string, seconds int, timeout time.Durati
 	if err != nil {
 		return fmt.Errorf("缺少 Owly: %w", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cleanup, err := withBLE(sigCtx, *bleMode, ble.Config{Port: *blePort, Baud: 3000000, Flow: true, IBS: *bleIBS, Version: 3})
+	if err != nil {
+		return err
+	}
+	err = runSession(ctx, bin, manage, photos, scanner, out, seconds, timeout, quick, func() { _ = os.Stdin.Close() })
+	return errors.Join(err, cleanup())
+}
+
+func runSession(parent context.Context, bin string, manage bool, photos []photo, scanner controls, out io.Writer, seconds int, timeout time.Duration, quick bool, closeInput func()) (retErr error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	var radio RadioController
 	if manage {
-		closeRadio, err := startRadio(ctx, bin, cancel)
+		radio = owlyRadio{}
+	}
+	if radio != nil {
+		closeRadio, err := radio.Start(ctx, bin, cancel)
 		if err != nil {
 			return err
 		}
-		defer closeRadio()
+		defer func() {
+			if err := closeRadio(); err != nil {
+				if !errors.Is(retErr, errRadioExited) {
+					fmt.Fprintf(out, "警告：释放无线会话失败: %v\n", err)
+				}
+				if retErr == nil || errors.Is(retErr, errCancelled) {
+					retErr = err
+				}
+			}
+		}()
 	}
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, bin, photos, scanner, os.Stdout, seconds, timeout) }()
+	go func() { done <- run(ctx, bin, photos, scanner, out, seconds, timeout, quick) }()
 	select {
 	case err := <-done:
+		if err != nil && errors.Is(context.Cause(ctx), errRadioExited) {
+			return fmt.Errorf("%w，请核对接收结果", context.Cause(ctx))
+		}
 		return err
 	case <-ctx.Done():
-		_ = os.Stdin.Close()
+		if closeInput != nil {
+			closeInput()
+		}
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
+		}
+		if cause := context.Cause(ctx); errors.Is(cause, errRadioExited) {
+			return fmt.Errorf("%w，请核对接收结果", cause)
 		}
 		return errors.New("会话中断，请核对接收结果")
 	}

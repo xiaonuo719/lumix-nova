@@ -19,6 +19,6 @@ pid=$!
 sleep 1
 if printf '1\nYES\n' | ../dist/nova-send-amd64 -seconds 2 -timeout 15s "$tmp/photo.jpg" > "$tmp/result" 2>&1; then exit 1; fi
 cat "$tmp/result"
-grep -q '对方拒绝接收' "$tmp/result"
+grep -q '未收到接收确认' "$tmp/result"
 test -z "$(ls -A "$tmp/in")"
 echo NOVA_DECLINE_PASS

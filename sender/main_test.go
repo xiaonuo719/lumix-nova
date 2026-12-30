@@ -22,12 +22,12 @@ const peers = `{"event":"ready"}
 `
 
 func TestBrowse(t *testing.T) {
-	p, e := parse(strings.NewReader(peers))
+	p, e := parse(strings.NewReader(peers), false)
 	if e != nil || len(p) != 2 || p[1].ID != "cd34" {
 		t.Fatal(p, e)
 	}
 	for _, bad := range []string{"", "oops", `{"event":"receiver","id":"-x"}`, `{"event":"receiver","id":"a\nb"}`} {
-		if _, e := parse(strings.NewReader(bad)); e == nil {
+		if _, e := parse(strings.NewReader(bad), false); e == nil {
 			t.Fatal(bad)
 		}
 	}
@@ -65,7 +65,7 @@ func TestFlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := run(context.Background(), bin, photos, bufio.NewScanner(strings.NewReader(c.input)), &out, 1, time.Second)
+		e := run(context.Background(), bin, photos, controls{Scanner: bufio.NewScanner(strings.NewReader(c.input))}, &out, 1, time.Second, false)
 		got, err := os.ReadFile(os.Getenv("LOGFILE"))
 		if (e == nil) != c.ok || (err == nil) != c.sent || c.sent && string(got) != "send\n--to\ncd34\n--\n"+path+"\n" {
 			t.Fatalf("%+v %v %s %s", c, e, got, out.String())
@@ -96,20 +96,153 @@ func TestTimeout(t *testing.T) {
 	}
 }
 func TestRadio(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "owly")
-	os.WriteFile(bin, []byte("#!/bin/sh\necho '{\"event\":\"ready\"}'\nexec sleep 20\n"), 0700)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	if radioStopGrace != 12*time.Second {
+		t.Fatalf("radioStopGrace=%v, want 12s", radioStopGrace)
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "owly")
+	marker := filepath.Join(dir, "cleaned")
+	script := "#!/bin/sh\ntrap 'kill \"$pid\" 2>/dev/null; touch \"" + marker + "\"; exit 0' TERM\nsleep 20 >/dev/null 2>&1 & pid=$!\necho '{\"event\":\"ready\"}'\nwait \"$pid\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 	cleanup, e := startRadio(ctx, bin, cancel)
 	if e != nil {
 		t.Fatal(e)
 	}
-	cleanup()
-	select {
-	case <-ctx.Done():
-	case <-time.After(time.Second):
-		t.Fatal("radio still active")
+	if err := cleanup(); err != nil {
+		t.Fatalf("expected clean radio hand-back, got %v", err)
 	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("graceful SIGTERM cleanup did not run: %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("intentional closeRadio should not cancel ctx: %v", context.Cause(ctx))
+	}
+}
+
+func TestRadioCloseFailureAndTimeout(t *testing.T) {
+	t.Run("nonzero_exit_surfaces_stderr", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := "#!/bin/sh\ntrap 'kill \"$pid\" 2>/dev/null; echo \"owly: release failed\" >&2; exit 2' TERM\nsleep 20 >/dev/null 2>&1 & pid=$!\necho '{\"event\":\"ready\"}'\nwait \"$pid\"\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		cleanup, err := startRadio(ctx, bin, cancel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = cleanup()
+		if err == nil || !strings.Contains(err.Error(), "释放失败") || !strings.Contains(err.Error(), "owly: release failed") {
+			t.Fatalf("unexpected closeRadio error: %v", err)
+		}
+	})
+
+	t.Run("grace_timeout_escalates_to_sigkill", func(t *testing.T) {
+		oldGrace := radioStopGrace
+		radioStopGrace = 150 * time.Millisecond
+		defer func() { radioStopGrace = oldGrace }()
+
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := "#!/bin/sh\ntrap '' TERM\necho '{\"event\":\"ready\"}'\nexec sleep 20\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		cleanup, err := startRadio(ctx, bin, cancel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		err = cleanup()
+		if err == nil || !strings.Contains(err.Error(), "释放超时") {
+			t.Fatalf("expected timeout error, got %v", err)
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Fatalf("closeRadio took too long: %v", time.Since(start))
+		}
+	})
+}
+
+func TestRadioUnexpectedExitVsUserCancel(t *testing.T) {
+	path := sample(t)
+	photos, err := selectPhotos([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("unexpected_radio_exit", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := `#!/bin/sh
+case $1 in
+radio)
+  echo '{"event":"ready"}'
+  sleep 0.08
+  echo 'owly: the radio went down: link lost' >&2
+  exit 1
+  ;;
+browse)
+  exec sleep 5
+  ;;
+*) exit 2 ;;
+esac
+`
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := runSession(context.Background(), bin, true, photos, controls{Scanner: bufio.NewScanner(strings.NewReader(""))}, &out, 5, time.Second, false, nil)
+		if !errors.Is(err, errRadioExited) {
+			t.Fatalf("expected errRadioExited, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "link lost") || strings.Contains(err.Error(), "会话中断") {
+			t.Fatalf("unexpected error text: %v", err)
+		}
+	})
+
+	t.Run("user_cancel_distinct_from_radio_drop", func(t *testing.T) {
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "owly")
+		marker := filepath.Join(dir, "released")
+		script := "#!/bin/sh\ncase $1 in\nradio)\n  trap 'kill \"$pid\" 2>/dev/null; touch \"" + marker + "\"; exit 0' TERM\n  sleep 20 >/dev/null 2>&1 & pid=$!\n  echo '{\"event\":\"ready\"}'\n  wait \"$pid\"\n  ;;\nbrowse)\n  exec sleep 5\n  ;;\n*) exit 2 ;;\nesac\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		parent, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(80 * time.Millisecond)
+			cancel()
+		}()
+		var out bytes.Buffer
+		err := runSession(parent, bin, true, photos, controls{Scanner: bufio.NewScanner(strings.NewReader(""))}, &out, 5, time.Second, false, nil)
+		if err == nil || errors.Is(err, errRadioExited) || !strings.Contains(err.Error(), "会话中断") {
+			t.Fatalf("expected user-cancel interruption, got %v", err)
+		}
+		if _, statErr := os.Stat(marker); statErr != nil {
+			t.Fatalf("radio was not cleanly released on user cancel: %v", statErr)
+		}
+	})
+
+	t.Run("close_radio_failure_logged_and_returned", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := "#!/bin/sh\ncase $1 in\nradio)\n  trap 'kill \"$pid\" 2>/dev/null; echo \"restore failed\" >&2; exit 2' TERM\n  sleep 20 >/dev/null 2>&1 & pid=$!\n  echo '{\"event\":\"ready\"}'\n  wait \"$pid\"\n  ;;\nbrowse)\n  cat <<'EOF2'\n" + peers + "EOF2\n  ;;\nsend)\n  exit 0\n  ;;\n*) exit 2 ;;\nesac\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := runSession(context.Background(), bin, true, photos, controls{Scanner: bufio.NewScanner(strings.NewReader("1\nYES\n"))}, &out, 2, time.Second, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "restore failed") {
+			t.Fatalf("expected closeRadio failure to surface, got err=%v out=%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "释放无线会话失败") {
+			t.Fatalf("expected warning logged to out, got %s", out.String())
+		}
+	})
 }
 
 func TestBatch(t *testing.T) {
@@ -205,4 +338,139 @@ func TestNoRenewalOnRepeatedProgress(t *testing.T) {
 	if count != 2 {
 		t.Fatal(count)
 	}
+}
+
+func TestQuickBrowse(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "owly")
+	script := "#!/bin/sh\nprintf '%s\\n' '" + strings.Split(peers, "\n")[0] + "' '" + strings.Split(peers, "\n")[1] + "'\nexec sleep 6\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	got, err := browse(ctx, bin, 8, true)
+	if err != nil || len(got) != 1 || got[0].ID != "ab12" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestQuickCancel(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "owly")
+	marker := bin + ".sent"
+	script := "#!/bin/sh\nif [ \"$1\" = send ]; then touch " + marker + "; exit; fi\ncat <<'EOF2'\n" + peers + "EOF2\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	photos, err := selectPhotos([]string{sample(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = run(context.Background(), bin, photos, controls{Scanner: bufio.NewScanner(strings.NewReader("1\nNO\n"))}, io.Discard, 2, time.Second, true)
+	if _, stat := os.Stat(marker); err == nil || !os.IsNotExist(stat) {
+		t.Fatal(err, stat)
+	}
+}
+
+func TestQuickBrowseGracefulStop(t *testing.T) {
+	if browseStopGrace != 1500*time.Millisecond {
+		t.Fatalf("browseStopGrace=%v, want 1.5s", browseStopGrace)
+	}
+
+	t.Run("sigterm_cleanup_runs", func(t *testing.T) {
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "owly")
+		marker := filepath.Join(dir, "ble-unregistered")
+		script := "#!/bin/sh\ntrap 'kill \"$pid\" 2>/dev/null; touch \"" + marker + "\"; exit 0' TERM\nsleep 20 >/dev/null 2>&1 & pid=$!\nprintf '%s\\n' '" + strings.Split(peers, "\n")[0] + "' '" + strings.Split(peers, "\n")[1] + "'\nwait \"$pid\"\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		got, err := browse(ctx, bin, 8, true)
+		if err != nil || len(got) != 1 || got[0].ID != "ab12" {
+			t.Fatalf("got=%v err=%v", got, err)
+		}
+		if _, statErr := os.Stat(marker); statErr != nil {
+			t.Fatalf("expected SIGTERM cleanup marker, got %v", statErr)
+		}
+	})
+
+	t.Run("sigkill_fallback_after_grace", func(t *testing.T) {
+		oldGrace := browseStopGrace
+		browseStopGrace = 150 * time.Millisecond
+		defer func() { browseStopGrace = oldGrace }()
+
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := "#!/bin/sh\ntrap '' TERM\nprintf '%s\\n' '" + strings.Split(peers, "\n")[0] + "' '" + strings.Split(peers, "\n")[1] + "'\nexec sleep 10\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		start := time.Now()
+		got, err := browse(ctx, bin, 8, true)
+		if err != nil || len(got) != 1 || got[0].ID != "ab12" {
+			t.Fatalf("got=%v err=%v", got, err)
+		}
+		if elapsed := time.Since(start); elapsed < 100*time.Millisecond || elapsed > 2*time.Second {
+			t.Fatalf("unexpected fallback duration: %v", elapsed)
+		}
+	})
+}
+
+func TestSendStderrDiagnostics(t *testing.T) {
+	p, err := inspect(sample(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("exit1_preserves_errDeclined_and_sanitized_stderr", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := "#!/bin/sh\nprintf 'not advertising over Bluetooth: no adapter\\n\\033[31mpeer timed out\\033[0m\\n' >&2\nexit 1\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		err := send(context.Background(), bin, []photo{p}, receiver{ID: "ab12"}, time.Second, io.Discard)
+		if !errors.Is(err, errDeclined) {
+			t.Fatalf("expected errDeclined, got %v", err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "未收到接收确认") ||
+			!strings.Contains(msg, "not advertising over Bluetooth: no adapter") ||
+			!strings.Contains(msg, "peer timed out") ||
+			strings.Contains(msg, "\x1b") {
+			t.Fatalf("unexpected diagnostic error: %q", msg)
+		}
+	})
+
+	t.Run("exit2_preserves_trailing_stderr_without_progress_noise", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := "#!/bin/sh\nprintf 'accepted\\n50 / 100 bytes\\rconnection reset by peer' >&2\nexit 2\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		err := send(context.Background(), bin, []photo{p}, receiver{ID: "ab12"}, time.Second, io.Discard)
+		if err == nil || errors.Is(err, errDeclined) {
+			t.Fatalf("expected non-declined error, got %v", err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "connection reset by peer") || strings.Contains(msg, "50 / 100 bytes") {
+			t.Fatalf("unexpected error text: %q", msg)
+		}
+	})
+
+	t.Run("success_does_not_leak_stderr_to_out", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "owly")
+		script := "#!/bin/sh\nprintf 'looking for receiver\\naccepted\\n10 / 10 bytes\\n' >&2\nexit 0\n"
+		if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := send(context.Background(), bin, []photo{p}, receiver{ID: "ab12"}, time.Second, &out); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), "looking for receiver") {
+			t.Fatalf("stderr diagnostic leaked into streaming output: %q", out.String())
+		}
+	})
 }

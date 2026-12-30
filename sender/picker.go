@@ -76,7 +76,7 @@ func pick(list []entry, in *bufio.Scanner, out io.Writer) ([]string, error) {
 		}
 		fmt.Fprint(out, "选片（序号用空格分隔，n/p 翻页，回车取消）> ")
 		if !in.Scan() {
-			return nil, errors.New("已取消")
+			return nil, errCancelled
 		}
 		line := strings.TrimSpace(in.Text())
 		switch line {
@@ -89,7 +89,7 @@ func pick(list []entry, in *bufio.Scanner, out io.Writer) ([]string, error) {
 			start = max(0, start-page)
 			continue
 		case "":
-			return nil, errors.New("已取消")
+			return nil, errCancelled
 		}
 		var paths []string
 		for _, v := range strings.Fields(line) {
@@ -101,4 +101,22 @@ func pick(list []entry, in *bufio.Scanner, out io.Writer) ([]string, error) {
 		}
 		return paths, nil
 	}
+}
+
+// PhotoSource resolves the current selection before any radio is started.
+type PhotoSource interface {
+	Select(controls, io.Writer) ([]string, error)
+}
+type fileSource []string
+
+func (f fileSource) Select(controls, io.Writer) ([]string, error) { return f, nil }
+
+type dcimSource []string
+
+func (d dcimSource) Select(c controls, out io.Writer) ([]string, error) {
+	list, err := catalog(d)
+	if err != nil {
+		return nil, err
+	}
+	return c.photos(list, out)
 }

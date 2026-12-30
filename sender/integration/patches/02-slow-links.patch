@@ -1,0 +1,114 @@
+diff --git a/crates/owly-airdrop/src/driver/sender.rs b/crates/owly-airdrop/src/driver/sender.rs
+index 0a6fc84..48726e6 100644
+--- a/crates/owly-airdrop/src/driver/sender.rs
++++ b/crates/owly-airdrop/src/driver/sender.rs
+@@ -30,7 +30,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+ const DISCOVER_TIMEOUT: Duration = Duration::from_secs(10);
+ /// A write the receiver doesn't take in this long fails the transfer, so a
+ /// receiver that stops reading can't hold the sender forever (SEC-10).
+-const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
++const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+ 
+ /// What to send.
+ #[derive(Debug, Clone)]
+@@ -150,9 +150,10 @@ impl Sender {
+                         }
+                     }
+                     Action::SendUpload(head) => {
++                        let started = Instant::now();
+                         let (plan, total) = archive.take().expect("file share");
+                         upload(&mut tls, &head, plan, total, compressor, events.as_ref()).await?;
+-                        transfer.upload_sent();
++                        transfer.upload_elapsed(started.elapsed());
+                     }
+                     Action::Done(outcome) => {
+                         let _ = tls.shutdown().await;
+diff --git a/crates/owly-airdrop/src/proto/sender.rs b/crates/owly-airdrop/src/proto/sender.rs
+index 2688790..ffe67c8 100644
+--- a/crates/owly-airdrop/src/proto/sender.rs
++++ b/crates/owly-airdrop/src/proto/sender.rs
+@@ -73,6 +73,7 @@ pub struct Config {
+     pub sender_id: String,
+     pub bundle_id: String,
+     pub ask_timeout: Duration,
++    pub icon: Option<Vec<u8>>,
+ }
+ 
+ impl Config {
+@@ -83,6 +84,7 @@ impl Config {
+             sender_id: sender_id.into(),
+             bundle_id: "com.apple.finder".into(),
+             ask_timeout: ASK_TIMEOUT,
++            icon: None,
+         }
+     }
+ }
+@@ -125,7 +127,7 @@ pub fn ask_request(config: &Config, transfer_id: &str, offer: &Offer) -> Vec<u8>
+         sender_id: config.sender_id.clone(),
+         bundle_id: config.bundle_id.clone(),
+         sender_record: None,
+-        file_icon: None,
++        file_icon: config.icon.clone(),
+         offer: offer.clone(),
+         described: String::new(),
+     };
+@@ -395,10 +397,14 @@ impl Transfer {
+ 
+     /// The whole upload body has been written.
+     pub fn upload_sent(&mut self) {
++        self.upload_elapsed(UPLOAD_RESPONSE_TIMEOUT * 5);
++    }
++    pub fn upload_elapsed(&mut self, elapsed: Duration) {
+         if self.state == State::Uploading {
+             self.state = State::AwaitingResult;
+-            self.actions
+-                .push_back(Action::SetTimer(Some(UPLOAD_RESPONSE_TIMEOUT)));
++            self.actions.push_back(Action::SetTimer(Some(
++                (elapsed / 5).clamp(Duration::from_secs(30), Duration::from_secs(120)),
++            )));
+         }
+     }
+ 
+diff --git a/crates/owly-cli/src/airdrop.rs b/crates/owly-cli/src/airdrop.rs
+index 5f85186..040aa1d 100644
+--- a/crates/owly-cli/src/airdrop.rs
++++ b/crates/owly-cli/src/airdrop.rs
+@@ -115,6 +115,8 @@ pub struct SendArgs {
+     /// Don't send the BLE advert that wakes Apple receivers (BLE-1).
+     #[arg(long)]
+     no_ble: bool,
++    #[arg(long)]
++    file_icon: Option<PathBuf>,
+     files: Vec<PathBuf>,
+ }
+ 
+@@ -214,6 +216,7 @@ async fn send_inner(bus: Option<&str>, args: SendArgs) -> io::Result<ExitCode> {
+         url,
+         seconds,
+         no_ble,
++        file_icon,
+         files,
+     } = args;
+     let (iface, name) = on.resolve()?;
+@@ -228,7 +231,20 @@ async fn send_inner(bus: Option<&str>, args: SendArgs) -> io::Result<ExitCode> {
+         _ => return Err(io::Error::other("give either files or --url, not both")),
+     };
+     let _advert = advertise(no_ble).await;
+-    let sender = Sender::new(sender::Config::new(name, random_service_id()?))?;
++    let mut config = sender::Config::new(name, random_service_id()?);
++    if let Some(path) = file_icon {
++        use std::io::Read;
++        let mut icon = Vec::new();
++        std::fs::File::open(path)?
++            .take(98305)
++            .read_to_end(&mut icon)?;
++        if icon.len() > 98304 || !icon.starts_with(&[255, 216, 255]) || !icon.ends_with(&[255, 217])
++        {
++            return Err(io::Error::other("expected JPEG icon up to 96 KiB"));
++        }
++        config.icon = Some(icon);
++    }
++    let sender = Sender::new(config)?;
+     let target = match mac {
+         Some(mac) => {
+             let addr =

@@ -6,6 +6,10 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 trap 'poweroff -f' EXIT
 set -e
+mount -t tmpfs -o size=1536k tmpfs /tmp
+mount -t tmpfs -o size=36m tmpfs /received
+df -k /tmp
+export NOVA_MDNS_ONLY=1
 hostname nova-lab
 uname -srmo
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
@@ -19,13 +23,28 @@ ip link add awdl0 type veth
 ip link set awdl0 up
 ip link set veth0 up
 sleep 2
-ip addr
+export GOMAXPROCS=2
 owly receive --iface veth0 --json --name NovaTest --accept --dir /received &
 sleep 2
 mkdir -p /card1/DCIM/100 /card2/DCIM/101
 mv /src.jpg /card1/DCIM/100/
 mv "/second JPG.jpeg" /card2/DCIM/101/
-printf '1 2 1\n1\nYES\n' | nova-send -dcim -seconds 4 -timeout 30s /card1/DCIM /card2/DCIM
+if [ -x /bin/nova-overlay ]; then
+  printf '\n' | nova-send -status -dcim /card1/DCIM >/tmp/cancel && exit 1
+  nova-overlay </tmp/cancel | grep -q '^cancel fill=0$'
+  test -z "$(ls -A /received)"
+  mkfifo /tmp/status
+  nova-overlay </tmp/status >/tmp/draw &
+  view=$!
+  printf 'ok\ndown\nok\nnext\nok\ndown\nok\n' | nova-send -ble-mode off -keys -status -dcim -seconds 4 -timeout 30s /card1/DCIM /card2/DCIM >/tmp/status
+  wait "$view"
+  grep -E '^(search|select|request|accepted|progress 100|complete) ' /tmp/draw
+  grep -q '^progress 100 fill=320$' /tmp/draw
+  grep -q '^complete fill=320$' /tmp/draw
+  echo NOVA_OVERLAY_PASS
+else
+  printf '1 2 1\n1\nYES\n' | nova-send -ble-mode off -dcim -seconds 4 -timeout 30s /card1/DCIM /card2/DCIM
+fi
 cmp /card1/DCIM/100/src.jpg /received/src.jpg
 cmp "/card2/DCIM/101/second JPG.jpeg" "/received/second JPG.jpeg"
 [ "$(ls /received | wc -l)" -eq 2 ]

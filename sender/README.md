@@ -1,8 +1,18 @@
-# Nova Send 0.4 · Linux JPEG 批量发送端
+# Nova Send 0.5 · Linux JPEG 批量发送端
 
 当前采用 Go 应用与外部 Owly CLI 分离的方案。目标是让两者最终运行在同一台相机上。此版本为 Linux 命令行程序，无机内菜单、相机部署包或网络中转。能构建 ARM64 程序不代表相机支持运行它。
 
 接口对照 [Owly CLI 文档](https://github.com/t4t5/owly/blob/b611c3024924cf9fa20a048dfeaaafd3ce1e39c2/docs/cli-json.md)。程序通过 PATH 查找独立安装的 owly，无线后端单独构建。需要已支持的 Linux 无线环境。默认使用已经就绪的 Owly 会话，仅在明确指定 -radio 时由程序申请并保持会话，退出时释放。此操作可能中断普通 Wi-Fi，勿在依赖无线连接的远程主机上启用。
+
+## 按键模式（开发版）
+
+在配置好 Owly 的测试环境中运行 `nova-send -keys -dcim /card1/DCIM /card2/DCIM`。按键由标准输入逐行提供，尚未连接机身按钮或屏幕。每行只代表一次按下，接入硬件时需过滤按住产生的重复事件。
+
+1. 用 `up` 和 `down` 浏览文件名，`ok` 勾选或取消勾选。至少勾选一张后按 `next` 进入搜索。
+2. 用上下键浏览设备，核对名称和 ID 后按 `ok`。发现的名称不能证明身份。
+3. 确认页默认选中取消。确认要发送含元数据的原图时，按 `down` 选中发送，再按 `ok`。发送前各输入界面支持 `back` 退出，断流或未知键也会取消。
+
+可与 `-status` 组合。标准输出只包含进度事件，交互提示走标准错误。未加 `-keys` 时仍使用序号和 YES。2026-12-31 的 ARM64 虚拟机测试使用两张模拟卡和隔离的虚拟网线，已比对两张原图。尚未验证机身 Wi-Fi 或 iPhone 接收。
 
 ## 本地复测
 
@@ -64,3 +74,20 @@ bash integration/vm.sh
 -timeout 现在表示最长无进展时间，默认 90 秒。首次接受和已发送字节数创新高会重置计时，重复通知不会。使用固定版本 Owly，若后端没有输出进度则仍受该超时约束。超时后需人工核对接收结果。
 
 2026-12-30 在上述两个虚拟环境中均通过 17,456,485 字节的 6000×4000 合成 JPEG 与小图的双文件比对。单元测试另用模拟后端验证持续进展能超过原定时长，重复进度无法续时。没有测量相机无线速度。机内启动和无线发现仍待验证，勿把本包写入机身。
+
+## 快速发现与分段计时
+
+加上 -quick 后，首个有效接收端响应时就结束发现并显示候选。仍须核对名称和 ID、选择序号并输入 YES。仅显示首个响应，无法判断是否有同名设备。设备不符或存在歧义时请取消，移除 -quick 查看完整列表。默认仍等待完整发现窗口。该选项不改变 Owly 的无线速率和再次查找目标的流程。
+
+输出分别记录发现、发送命令启动至收到接受确认、接受至命令结束耗时。最后一段包括上传与等待响应，不包含 iPhone 照片入库。固定版本 Owly 在等待接受时超时或出错也可能报告 declined，不能推断用户主动拒绝。
+
+在 sender 目录运行 make build 和 unshare -rn bash integration/quick.sh。需要 PATH 中有 owly、ffmpeg、ip。两种模式向隔离网络中的虚拟接收端发送同一合成 JPEG，收到文件后逐字节比较。一次本地对照中发现分别为 5.008 秒和 30 毫秒，不能外推到实际无线环境。
+
+## 0.5 实验包与验证边界
+
+本包针对 Linux ARM64。相机上未验证临时程序启动，不能放入 SD 卡自动运行。压缩包内不含照片、机身固件或无线驱动。先在解压目录运行 `sha256sum -c SHA256SUMS`。用 `./nova-ble-wake --dry-run` 可离线检查五条 H4 命令。默认模拟 v3，兼容参数为 `--version 1`。未加 dry-run 的独立程序会操作 UART，仅适用于已初始化、可独占的实验控制器。SIGUSR1、SIGTERM 或 Ctrl+C 会请求停播并恢复串口设置。
+
+- nova-send 的 `-ble-mode auto` 和 `bluez` 沿用 Owly 的广播行为，BlueZ 不可用时后端可能只做发现。`off` 让 browse 和 send 都跳过 BLE。`uart` 使用独立 H4 控制器，默认 `-ble-uart /dev/ttyUSI0`、3000000、RTS/CTS，按需启用 `-ble-ibs`。未发现时每 8 秒停播 2.5 秒，最多轮换两次。收到首个接收端事件后停止轮换，接受时请求停播。要覆盖两个重试周期，设置 `-seconds 30`。
+- 已有网络接口时可用环境变量 `NOVA_MDNS_ONLY=1` 跳过发送端的 owlyd 查询。上传开始前已结束浏览，传输期间不继续轮询 mDNS。保留原有 `-radio` 供支持 Owly 的 Linux 主机使用。
+- 四个补丁针对 Owly b611c3024924cf9fa20a048dfeaaafd3ce1e39c2。发送时先建立源文件清单，接收端同意后再编码，以两个 128 KiB 队列槽发送分块正文。进度按源文件字节估计，100% 后仍需等待最终响应。可选的 `owly send --file-icon` 接受最多 96 KiB 的 JPEG 缩略图。只在同一次 owly send 进程内按端点核对首次 TLS 证书，不跨独立 browse 进程或重启持久信任。退出码 1 表示 Ask 返回 401 或 403，2 表示其他失败，不自动重试。
+- 在 sender 目录先执行 `bash integration/build-arm.sh` 和 `make test build ble-build`，再按 overlay/README.md 构建图层。执行 `bash integration/package.sh` 生成 0.5 实验包。vm.sh 和 vm419.sh 使用 160 MiB，发送端 /tmp 的 tmpfs 上限为 1536 KiB，接收目录为单独的 tmpfs，测试会核对两张合成 JPEG 的内容。加 `NOVA_OVERLAY=1` 检验按键和图层事件。
