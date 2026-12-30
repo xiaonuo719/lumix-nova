@@ -1,6 +1,12 @@
 # Lumix Nova · DC-S5M2X 长期研发计划
 
-2026-12-30 · 离线预览版。先做独立应用，再验证机身接入。真机只在最后一阶段安排。
+## 当前唯一交付目标 · S5M2X 机内 AirDrop
+
+2026-12-30 修订。机身回放选一张 JPEG，直接选择附近 iPhone，iOS 显示系统隔空投送请求。接受后在照片中确认对应图片、分辨率与方向。验收时断开 USB，不使用 NAS、电脑、路由器、接收 App、网页或取片码。未通过真机验收。
+
+当前阻塞点是 S5M2X 上可用的机内发送端及其机型、固件适配证据。[松下固件记录](https://av.jpn.support.panasonic.com/support/global/cs/dsc/download/ff/dl/s5m2x.html) 中 LUMIX Lab 传图及 [Windows SDK](https://av.jpn.support.panasonic.com/support/global/cs/soft/tool/sdk.html) USB 能力均不能证明此项。[VividGate](https://vividgate.cc/) 仅列 S9 2.1。优先核对明确支持 S5M2X 的机内接口或可复核实现，再安排真机测试。未经指定不对外提供卡内照片。
+
+## 历史原型与原排期（已暂停，不计入 AirDrop 进度）
 
 ## 直接试用
 
