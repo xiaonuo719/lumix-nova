@@ -16,8 +16,11 @@ ip addr
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 owly receive --iface veth0 --json --name NovaTest --accept --dir /received &
 sleep 2
-printf '1\nYES\n' | nova-send -seconds 4 -timeout 30s /src.jpg "/second JPG.jpeg" /src.jpg
-cmp /src.jpg /received/src.jpg
-cmp "/second JPG.jpeg" "/received/second JPG.jpeg"
+mkdir -p /card1/DCIM/100 /card2/DCIM/101
+mv /src.jpg /card1/DCIM/100/
+mv "/second JPG.jpeg" /card2/DCIM/101/
+printf '1 2 1\n1\nYES\n' | nova-send -dcim -seconds 4 -timeout 30s /card1/DCIM /card2/DCIM
+cmp /card1/DCIM/100/src.jpg /received/src.jpg
+cmp "/card2/DCIM/101/second JPG.jpeg" "/received/second JPG.jpeg"
 [ "$(ls /received | wc -l)" -eq 2 ]
 echo ARM64_NOVA_PASS

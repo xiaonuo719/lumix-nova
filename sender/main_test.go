@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"image"
 	"image/jpeg"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +65,7 @@ func TestFlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := run(context.Background(), bin, photos, strings.NewReader(c.input), &out, 1, time.Second)
+		e := run(context.Background(), bin, photos, bufio.NewScanner(strings.NewReader(c.input)), &out, 1, time.Second)
 		got, err := os.ReadFile(os.Getenv("LOGFILE"))
 		if (e == nil) != c.ok || (err == nil) != c.sent || c.sent && string(got) != "send\n--to\ncd34\n--\n"+path+"\n" {
 			t.Fatalf("%+v %v %s %s", c, e, got, out.String())
@@ -78,7 +80,7 @@ func TestChangedFile(t *testing.T) {
 		t.Fatal(e)
 	}
 	os.WriteFile(path, []byte("incomplete"), 0600)
-	if send(context.Background(), "/bin/true", []photo{p}, receiver{}, time.Second) == nil {
+	if send(context.Background(), "/bin/true", []photo{p}, receiver{}, time.Second, io.Discard) == nil {
 		t.Fatal("changed file accepted")
 	}
 }
@@ -89,7 +91,7 @@ func TestTimeout(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if send(context.Background(), bin, []photo{p}, receiver{}, 50*time.Millisecond) != context.DeadlineExceeded {
+	if send(context.Background(), bin, []photo{p}, receiver{}, 50*time.Millisecond, io.Discard) != context.DeadlineExceeded {
 		t.Fatal("missing timeout")
 	}
 }
@@ -128,7 +130,49 @@ func TestBatch(t *testing.T) {
 	if err = os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$#\" = 6 ] || exit 2\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(send(context.Background(), bin, photos, receiver{ID: "123"}, time.Second), errDeclined) {
+	if !errors.Is(send(context.Background(), bin, photos, receiver{ID: "123"}, time.Second, io.Discard), errDeclined) {
 		t.Fatal("decline was not recognized")
+	}
+}
+
+func TestPicker(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"100", "101"} {
+		d := filepath.Join(root, name)
+		if err := os.Mkdir(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range []string{"1.JPG", "2.jpeg", "3.jpg", "4.jpg", "5.jpg", "6.RW2", ".hidden.jpg"} {
+			if err := os.WriteFile(filepath.Join(d, n), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.Symlink(sample(t), filepath.Join(root, "link.jpg")); err != nil {
+		t.Fatal(err)
+	}
+	list, err := catalog([]string{root})
+	if err != nil || len(list) != 10 {
+		t.Fatal(err, list)
+	}
+	in := bufio.NewScanner(strings.NewReader("n\np\nn\n1 10\nYES\n"))
+	paths, err := pick(list, in, io.Discard)
+	if err != nil || len(paths) != 2 || paths[1] != list[9].path || !in.Scan() || in.Text() != "YES" {
+		t.Fatal(err, paths)
+	}
+	for _, line := range []string{"", "0", "11", "1 -1"} {
+		if _, err := pick(list, bufio.NewScanner(strings.NewReader(line)), io.Discard); err == nil {
+			t.Fatal(line)
+		}
+	}
+}
+func TestProgress(t *testing.T) {
+	var out bytes.Buffer
+	p := progress{out: &out}
+	for _, s := range []string{"1 / 1 bytes\racc", "epted\n\r5 / ", "10 bytes\r5 / 10 bytes\r11 / 10 bytes\r1 / 0 bytes\r10 / 10 bytes\n"} {
+		p.Write([]byte(s))
+	}
+	if strings.Count(out.String(), "%") != 2 || !strings.Contains(out.String(), "50%") || !strings.Contains(out.String(), "100%") {
+		t.Fatal(out.String())
 	}
 }

@@ -138,7 +138,7 @@ func selectPhotos(paths []string) ([]photo, error) {
 	return photos, nil
 }
 
-func send(ctx context.Context, bin string, photos []photo, to receiver, timeout time.Duration) error {
+func send(ctx context.Context, bin string, photos []photo, to receiver, timeout time.Duration, out io.Writer) error {
 	args := []string{"send", "--to", to.ID, "--"}
 	for _, p := range photos {
 		current, err := inspect(p.path)
@@ -153,6 +153,7 @@ func send(ctx context.Context, bin string, photos []photo, to receiver, timeout 
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stderr = &progress{out: out}
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -167,7 +168,7 @@ func send(ctx context.Context, bin string, photos []photo, to receiver, timeout 
 	return nil
 }
 
-func run(ctx context.Context, bin string, photos []photo, input io.Reader, out io.Writer, seconds int, timeout time.Duration) error {
+func run(ctx context.Context, bin string, photos []photo, scanner *bufio.Scanner, out io.Writer, seconds int, timeout time.Duration) error {
 	for _, p := range photos {
 		fmt.Fprintf(out, "照片 %q · %d×%d · %d 字节\n", filepath.Base(p.path), p.width, p.height, p.info.Size())
 	}
@@ -179,7 +180,7 @@ func run(ctx context.Context, bin string, photos []photo, input io.Reader, out i
 	for i, r := range peers {
 		fmt.Fprintf(out, "%d. %q [%s]\n", i+1, r.Name, r.ID)
 	}
-	scanner := bufio.NewScanner(input)
+
 	fmt.Fprint(out, "选择序号，回车取消 > ")
 	if !scanner.Scan() {
 		return errors.New("已取消")
@@ -194,7 +195,7 @@ func run(ctx context.Context, bin string, photos []photo, input io.Reader, out i
 			return errors.New("已取消")
 		}
 		fmt.Fprintln(out, "已请求 Owly 发送，请查看接收端。")
-		if err = send(ctx, bin, photos, r, timeout); err != nil {
+		if err = send(ctx, bin, photos, r, timeout, out); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Owly 报告投送完成。请在接收端确认文件。")
@@ -207,18 +208,30 @@ func main() {
 	seconds := flag.Int("seconds", 10, "发现时长（秒，1–60）")
 	timeout := flag.Duration("timeout", 90*time.Second, "发送超时")
 	radio := flag.Bool("radio", false, "由 Nova 临时管理 Owly 无线会话，可能中断普通 Wi-Fi")
+	dcim := flag.Bool("dcim", false, "从一个或多个 DCIM 目录选片")
 	flag.Parse()
 	if flag.NArg() < 1 || *seconds < 1 || *seconds > 60 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "nova-send [-radio] [-seconds 10] [-timeout 90s] photo.JPG ...")
+		fmt.Fprintln(os.Stderr, "nova-send [-dcim] [-radio] [-seconds 10] [-timeout 90s] photo.JPG ...")
 		os.Exit(2)
 	}
-	if err := session(*radio, flag.Args(), *seconds, *timeout); err != nil {
+	if err := session(*dcim, *radio, flag.Args(), *seconds, *timeout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func session(manage bool, paths []string, seconds int, timeout time.Duration) error {
+func session(dcim, manage bool, paths []string, seconds int, timeout time.Duration) error {
+	scanner := bufio.NewScanner(os.Stdin)
+	if dcim {
+		list, err := catalog(paths)
+		if err != nil {
+			return err
+		}
+		paths, err = pick(list, scanner, os.Stdout)
+		if err != nil {
+			return err
+		}
+	}
 	photos, err := selectPhotos(paths)
 	if err != nil {
 		return err
@@ -239,7 +252,7 @@ func session(manage bool, paths []string, seconds int, timeout time.Duration) er
 		defer closeRadio()
 	}
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, bin, photos, os.Stdin, os.Stdout, seconds, timeout) }()
+	go func() { done <- run(ctx, bin, photos, scanner, os.Stdout, seconds, timeout) }()
 	select {
 	case err := <-done:
 		return err

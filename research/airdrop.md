@@ -31,3 +31,9 @@
 - [1RHorizon AI AF](https://github.com/1RHorizon/lumix-s5m2x-ai-af) 的作者报告 S5M2X 上 v1.4.0 检测框工作。[Issue 1](https://github.com/1RHorizon/lumix-s5m2x-ai-af/issues/1) 对应非 X 机型。NPU 检测模型可被原有程序调用，不能据此推断可运行自定义无线服务。
 - 作者引用的 [doubleloves 项目](https://github.com/doubleloves/lumix-s5m2x-research) 有插件宿主和 960×640 菜单原型，作者标记为模拟器验证。其 [OpenHarmony 分支目录](https://github.com/doubleloves/lumix-s5m2x-research/tree/main/OpenHarmony) 将 QCA9377 SDIO 列为无线适配目标。新系统与无线方案的验收环境为 QEMU。原厂系统的实机采样并不等于无线方案已上机。
 - 下一步只接受能指明量产机无线模块及总线的原厂资料或实测记录，再核对 [Owly 的设备表](https://github.com/t4t5/owly#supported-hardware)。当前未找到对应机型与驱动完成 iOS 收图的案例。不要将同芯片 PCIe 版本或网页演示当作验收结果。
+
+## 0.3 选型复核
+
+- [omdrop-awdl](https://github.com/netmojo-systems/omdrop-awdl) 针对 Broadcom BCM4387 与 brcmfmac。缺少适用于上述 QCA9377 SDIO 的证据。
+- [airdrop-linux](https://github.com/kimsherry/airdrop-linux) 将协议层接到 OWL，仍依赖无线硬件能力。替换发送协议层不能证明机身能发现 iPhone。
+- [Owly 发送端实现](https://github.com/t4t5/owly/blob/b611c3024924cf9fa20a048dfeaaafd3ce1e39c2/crates/owly-cli/src/airdrop.rs#L267-L296) 提供接收确认和字节计数。Nova 0.3 对固定版本解析这两项，在虚拟以太网中复测通过。

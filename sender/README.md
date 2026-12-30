@@ -1,4 +1,4 @@
-# Nova Send 0.2 · Linux JPEG 批量发送端
+# Nova Send 0.3 · Linux JPEG 批量发送端
 
 当前采用 Go 应用与外部 Owly CLI 分离的方案。目标是让两者最终运行在同一台相机上。此版本为 Linux 命令行程序，无机内菜单、相机部署包或网络中转。能构建 ARM64 程序不代表相机支持运行它。
 
@@ -31,3 +31,18 @@ unshare -rn bash integration/decline.sh
 - 虚拟机需要 ffmpeg、cpio、QEMU_ARM 指向 qemu-system-aarch64，ARM_ROOT 下放置 ARM64 静态 bin/busybox、单个 boot/vmlinuz-* 和匹配的 lib/modules/*/kernel/drivers/net/veth.ko。本次使用 Debian Linux 6.1。无外部网卡，awdl0 是虚拟以太网接口。Nova 与 Owly 在同一虚拟机运行。三次选片包含一个重复路径，两张合成 JPEG（6000×4000、800×600）逐字节比对通过，输出 ARM64_NOVA_PASS。
 - 拒收测试使用 amd64 原版 owly 0.5.0（加入 PATH）、ffmpeg、iproute2 和独立网络命名空间。接收端拒绝后目录为空，发送端报告拒收，输出 NOVA_DECLINE_PASS。
 - 两项测试均未启动 owlyd，未验证蓝牙、AWDL 无线链路、苹果设备互通或相机运行环境。
+
+## 0.3 双卡选片与进度
+
+这是 Linux ARM64 命令行测试包。不能用于相机刷机或直接放进 SD 卡启动。包内 owlyd 仅供兼容性测试，未安装系统服务。已有可用 Owly 会话的 Linux ARM64 环境可在解压目录运行以下命令。
+
+```sh
+sha256sum -c SHA256SUMS
+PATH="$PWD:$PATH" ./nova-send -dcim /media/card1/DCIM /media/card2/DCIM
+```
+
+按参数顺序标记卡号，列出 DCIM 及其下一层目录的 JPEG，按路径倒序排列。n 和 p 翻页，输入全局序号如 1 3 9 后回车。检查选片清单、设备名称和 ID 后输入 YES，回车取消。不同卡同名请分开发送。Ctrl+C 可中断，已交给对方的内容无法撤回。
+
+进度源是 Owly 0.5.0 的标准错误输出，按传输数据量计算，与照片大小之和可能不同。后端格式改变时可能没有进度。达到 100% 只代表发送字节进度，最终仍须核对接收端。
+
+在源码 sender 目录完成 ARM64 两项构建后运行 make bundle 即可打包。使用 BUNDLE 指向压缩包执行 bash integration/vm.sh 可复测包内发送程序。
