@@ -1,9 +1,46 @@
 #!/usr/bin/env python3
 """Offline unit tests for strictly read-only stage1/hj.py diagnostics (no camera required)."""
+import os
+import pty
+import termios
+from unittest import mock
 import struct
 import unittest
 
 import hj
+
+
+class SerialRestoreTest(unittest.TestCase):
+    def test_identity_version_only(self):
+        for reply, expected in [("DC-S5M2X 0274", 0), ("DC-S9 0210", 1),
+                                ("DC-S5M2X 02740", 1), ("", 1)]:
+            with mock.patch.object(hj, "HJShell") as cls, mock.patch("builtins.print") as output:
+                camera = cls.return_value.__enter__.return_value
+                camera.cmd.return_value = reply + " private-id"
+                self.assertEqual(hj.main(["identity"]), expected)
+                self.assertEqual(camera.method_calls, [mock.call.cmd("version", 2.0)])
+                self.assertNotIn("private-id", str(output.call_args_list))
+
+    def test_restore_on_close_and_errors(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        original = termios.tcgetattr(slave)
+        for failure in ("none", "init", "session"):
+            with self.subTest(failure=failure):
+                error = RuntimeError("handshake") if failure == "init" else None
+                with mock.patch.object(hj.HJShell, "cmd", side_effect=error):
+                    try:
+                        with hj.HJShell(os.ttyname(slave)) as shell:
+                            self.assertNotEqual(original, termios.tcgetattr(slave))
+                            if failure == "session":
+                                raise RuntimeError("session")
+                    except RuntimeError as exc:
+                        self.assertEqual(str(exc), {"init": "handshake", "session": "session"}[failure])
+                    else:
+                        self.assertEqual(failure, "none")
+                        shell.close()
+                self.assertEqual(original, termios.tcgetattr(slave))
 
 
 class FakeHJShell:

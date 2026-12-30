@@ -103,6 +103,15 @@ def validate_readonly_cmd(text):
 class HJShell:
     def __init__(self, dev="/dev/ttyACM0"):
         self.fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        self._original = None
+        try:
+            self._original = termios.tcgetattr(self.fd)
+            self._configure()
+        except BaseException:
+            self.close()
+            raise
+
+    def _configure(self):
         attrs = termios.tcgetattr(self.fd)
         attrs[0] = 0
         attrs[1] = 0
@@ -118,8 +127,12 @@ class HJShell:
 
     def close(self):
         if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+            fd, self.fd = self.fd, None
+            try:
+                if self._original is not None:
+                    termios.tcsetattr(fd, termios.TCSANOW, self._original)
+            finally:
+                os.close(fd)
 
     def __enter__(self):
         return self
@@ -627,6 +640,7 @@ def usage():
     print(
         "Usage: hj.py <command> [args]\n"
         "Strictly read-only diagnostic commands:\n"
+        "  identity                 Check model and firmware using version only (redacted)\n"
         "  info                     Verify camera identity and print HJ Shell version\n"
         "  modules                  Enumerate loaded Linux modules via MODULES_HEAD_C0 / SWAPPER_PGD_PA\n"
         "  procs [--all]            Enumerate running Linux user processes via INIT_TASKS_C0\n"
@@ -645,12 +659,19 @@ def main(argv=None):
     if action in ("-h", "--help", "help"):
         usage()
         return 0
-    if action not in ("info", "modules", "procs", "status", "dmesg", "kallsyms"):
+    if action not in ("identity", "info", "modules", "procs", "status", "dmesg", "kallsyms"):
         print(f"Unknown command: {action}", file=sys.stderr)
         usage()
         return 2
 
     with HJShell() as hj:
+        if action == "identity":
+            reply = hj.cmd("version", 2.0)
+            if not (re.search(r"\bDC-S5M2X\b", reply) and re.search(r"(?<!\d)0274(?!\d)", reply)):
+                print("Identity unconfirmed")
+                return 1
+            print("DC-S5M2X 0274 confirmed")
+            return 0
         ver = hj.verify_s5m2x_v27()
         if action == "info":
             print("VERIFIED:", ver.replace("\r\n", " | "))
