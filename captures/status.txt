@@ -1,0 +1,77 @@
+=== CAMERA & KERNEL ===
+  Camera : version | Version: 0274 | Date:    0210 | Time:    2019 | Name:    03ea | Modelname:     DC-S5M2X | FirmModelname: S5M2X | [0m>
+  Kernel : Linux version 4.19.124 (v10.tange.yuki@v10linux005) (gcc version 7.5.0 (Linaro GCC 7.5-2019.12)) #1 SMP Thu Jan 22 11:40:11 JST 2026
+
+=== RTOS HOOK / CAVE CHECK (READ-ONLY) ===
+  WAIT_FNPTR_VA (0x11e797a98) = 0x000000011d131130 (stock=0x000000011d131130) [STOCK]
+  RTOS_CAVE_VA  (0x11ca38000, 64B) = [CLEAN (all-zero)] head32=0000000000000000000000000000000000000000000000000000000000000000
+
+=== WIRELESS / BT / SDIO SUMMARY ===
+  Key modules loaded : cfg80211, mac80211, sdd
+  wlan.ko loaded     : False
+  sdhci_milbeaut     : False
+  BT daemons         : bt, btproperty, wcnssfilter
+  Net/Wi-Fi daemons  : link, net, nwa
+
+=== DMESG WIRELESS / BT / SDIO / UART (20 / 191 lines) ===
+  [   0.0000] psci: PSCIv1.0 detected in firmware.
+  [   0.0286] Bluetooth: Core ver 2.22
+  [   0.0286] Bluetooth: HCI device and connection manager initialized
+  [   0.0287] Bluetooth: HCI socket layer initialized
+  [   0.0287] Bluetooth: L2CAP socket layer initialized
+  [   0.0287] Bluetooth: SCO socket layer initialized
+  [   0.0918] mlb-usio-uart e700010.usio_uart: rx dma alloc failed
+  [   0.0919] mlb-usio-uart e700010.usio_uart: interrupt mode used for rx (no dma)
+  [   0.0919] mlb-usio-uart e700010.usio_uart: tx dma alloc failed or no properties
+  [   0.0919] mlb-usio-uart e700010.usio_uart: interrupt mode used for tx (no dma)
+  [   0.0919] e700010.usio_uart: ttyUSI0 at MMIO 0xe700010 (irq = 10, base_baud = 12500000) is a mlb-usio-uart
+  [   0.0984] tun: Universal TUN/TAP device driver, 1.6
+  [   0.0994] Bluetooth: HCI UART driver ver 2.3
+  [   0.0994] Bluetooth: HCI UART protocol H4 registered
+  [   0.0995] sdhci: Secure Digital Host Controller Interface driver
+  [   0.0995] sdhci: Copyright(c) Pierre Ossman
+  [   0.0995] sdhci-pltfm: SDHCI platform and OF driver helper
+  [   0.4779] sdd: no symbol version for pvc_dfs_unlock
+  [   0.4811] v11 sdd attach start
+  [   0.4812] v11 sdd attach finish
+
+=== LOADED MODULES ===
+Loaded Linux modules (14):
+   #  NAME               STATE    MOD_VA             CORE_BASE              SIZE     TEXT
+   0  usb_f_acm          LIVE     0xffffff80009a73c0 0xffffff80009a5000 0x004000 0x001000
+   1  u_serial           LIVE     0xffffff800099f1c0 0xffffff800099c000 0x005000 0x002000
+   2  libcomposite       LIVE     0xffffff8000993c40 0xffffff800098a000 0x00c000 0x007000
+   3  dwc3_milbeaut      LIVE     0xffffff8000984100 0xffffff8000982000 0x004000 0x001000
+   4  dwc3               LIVE     0xffffff8000979940 0xffffff800095e000 0x01e000 0x012000
+   5  uhadev             LIVE     0xffffff8000958140 0xffffff8000956000 0x004000 0x001000
+   6  scullp             LIVE     0xffffff8000950140 0xffffff800094e000 0x004000 0x001000
+   7  mac80211           LIVE     0xffffff8000926cc0 0xffffff80008ba000 0x07c000 0x054000
+   8  cfg80211           LIVE     0xffffff8000896000 0xffffff8000826000 0x07c000 0x04f000
+   9  sdd                LIVE     0xffffff80007c5080 0xffffff8000792000 0x03d000 0x02f000
+  10  pvc_dfs_lock       LIVE     0xffffff800078c040 0xffffff800078a000 0x004000 0x001000
+  11  pvc_eepromdrv      LIVE     0xffffff8000784000 0xffffff8000782000 0x004000 0x001000
+  12  iefwcpuicsmdrv     LIVE     0xffffff800077c080 0xffffff800077a000 0x004000 0x001000
+  13  iefwcpuiccdrv      LIVE     0xffffff80007740c0 0xffffff8000770000 0x006000 0x003000
+
+=== USER PROCESSES ===
+Linux user processes (19 shown / 65 total tasks):
+    PID  TGID COMM             TASK_VA            MM_VA              PGD_VA             PGD_PA
+      1     1 init             0xffffffc0037aed00 0xffffffc0099c5ac0 0xffffffc0099c6000 0x4099c6000
+    108   108 nwa              0xffffffc00ab66200 0xffffffc0099c5740 0xffffffc009a08000 0x409a08000
+    114   114 dfs              0xffffffc00ab66ec0 0xffffffc0099c5040 0xffffffc0099dc000 0x4099dc000
+    605   605 net              0xffffffc00ab641c0 0xffffffc009a15080 0xffffffc009a78000 0x409a78000
+    607   607 picm             0xffffffc00ab64e80 0xffffffc0090904c0 0xffffffc009049000 0x409049000
+    609   609 link             0xffffffc00ab5ee00 0xffffffc009bc7500 0xffffffc009003000 0x409003000
+    610   610 psm              0xffffffc00ab5cdc0 0xffffffc009bc7880 0xffffffc009aee000 0x409aee000
+    611   611 lvdp             0xffffffc00ab5a0c0 0xffffffc009bc7c00 0xffffffc0090bc000 0x4090bc000
+    612   612 nws              0xffffffc00ab5ad80 0xffffffc009a15b00 0xffffffc009000000 0x409000000
+    613   613 bt               0xffffffc00ab56080 0xffffffc009b12a80 0xffffffc009ab2000 0x409ab2000
+    614   614 rtmp             0xffffffc00ab56d40 0xffffffc009bc7180 0xffffffc009007000 0x409007000
+    615   615 rtp              0xffffffc00ab54040 0xffffffc00904ec40 0xffffffc00904d000 0x40904d000
+    616   616 rtsp             0xffffffc00ab54d00 0xffffffc00904e540 0xffffffc00904f000 0x40904f000
+    617   617 linuxutil        0xffffffc00ab52000 0xffffffc00904e1c0 0xffffffc00904a000 0x40904a000
+    618   618 frameio          0xffffffc00ab52cc0 0xffffffc00904e8c0 0xffffffc009052000 0x409052000
+    626   626 usbd             0xffffffc00ab4f300 0xffffffc009a15400 0xffffffc00920e000 0x40920e000
+    636   636 uha              0xffffffc00926b040 0xffffffc0091517c0 0xffffffc00920a000 0x40920a000
+    927   927 btproperty       0xffffffc009039080 0xffffffc0091d5480 0xffffffc009277000 0x409277000
+    940   940 wcnssfilter      0xffffffc00929e480 0xffffffc009a15780 0xffffffc0092e7000 0x4092e7000

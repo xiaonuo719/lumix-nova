@@ -42,7 +42,7 @@ def parse_elf_segments(header):
         (p_type,) = struct.unpack_from("<I", header, off)
         if p_type == PT_LOAD:
             p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, p_memsz, _p_align = struct.unpack_from(
-                "<IIQQQQQ", header, off + 4
+                "<IQQQQQQ", header, off + 4
             )
             segs.append(
                 {

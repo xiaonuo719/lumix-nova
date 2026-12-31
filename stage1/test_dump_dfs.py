@@ -24,11 +24,11 @@ def build_elf():
     struct.pack_into("<H", hdr, 0x38, 2)       # e_phnum
     # PT_LOAD #1: code, R|X
     struct.pack_into("<I", hdr, 0x40, 1)
-    struct.pack_into("<IIQQQQQ", hdr, 0x44, 5, 0x1000, 0x401000, 0x401000, 0x200, 0x200, 0x1000)
+    struct.pack_into("<IQQQQQQ", hdr, 0x44, 5, 0x1000, 0x401000, 0x401000, 0x200, 0x200, 0x1000)
     # PT_LOAD #2: data, R|W
     struct.pack_into("<I", hdr, 0x40 + 56, 1)
     struct.pack_into(
-        "<IIQQQQQ", hdr, 0x44 + 56, 6, 0x2000, 0x402000, 0x402000, 0x100, 0x100, 0x1000
+        "<IQQQQQQ", hdr, 0x44 + 56, 6, 0x2000, 0x402000, 0x402000, 0x100, 0x100, 0x1000
     )
     return bytes(hdr), code, data
 
