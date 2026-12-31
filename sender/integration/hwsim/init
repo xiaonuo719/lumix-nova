@@ -1,0 +1,176 @@
+#!/bin/busybox sh
+[ "$$" -eq 1 ] && [ "$(/bin/busybox uname -r)" = 4.19.124-nova-virt ] || exit 2
+export PATH=/sbin:/bin
+/bin/busybox --install -s /bin
+trap 'rc=$?; if [ "$rc" != 0 ]; then echo "HWSIM_FAILED rc=$rc"; tail -6 /tmp/events 2>/dev/null || :; fi; poweroff -f' EXIT
+set -e
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs -o size=1536k tmpfs /tmp
+mount -t tmpfs -o size=32m tmpfs /received
+uname -srmo
+export GOMAXPROCS=2 TOKIO_WORKER_THREADS=2 NOVA_MDNS_ONLY=1
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
+hostname nova-lab
+zcat /proc/config.gz | grep -qx '# CONFIG_VETH is not set'
+echo NO_VETH_PASS
+test "$(ls /sys/class/ieee80211 | wc -l)" -eq 2
+nova-check >/tmp/board
+grep -q '"board_hint":"virt"' /tmp/board
+grep -q '"tun_node":"present"' /tmp/board
+grep -q '"driver":"mac80211_hwsim"' /tmp/board
+echo HWSIM_BOOT_PASS
+for side in camera phone; do
+  if [ "$side" = camera ]; then phy=phy0; else phy=phy1; fi
+  test "$(basename "$(readlink -f /sys/class/ieee80211/$phy/device/driver)")" = mac80211_hwsim
+  /sbin/ip netns add "$side"
+  iw phy "$phy" set netns name "$side"
+  /sbin/ip netns exec "$side" sh -ec '
+    /sbin/ip link set lo up
+    nic=$(ls /sys/class/net | grep "^wlan")
+    /sbin/ip link set "$nic" name "$1"
+    exec sim_peer "$1"
+  ' lab "$side" &
+  if [ "$side" = camera ]; then cam=$!; else phone=$!; fi
+done
+check_link() {
+  local side=$1
+  for i in $(seq 1 40); do
+    test -s /tmp/$side.peer && break
+    kill -0 "$cam" && kill -0 "$phone" || exit 1
+    sleep 1
+  done
+  test -s /tmp/$side.peer
+  /sbin/ip netns exec "$side" ping6 -c 3 -W 3 "$(cat /tmp/$side.peer)%awdl0" >/tmp/ping
+  echo "IPV6_PASS $side"
+}
+check_link camera
+check_link phone
+# Use an interactive Owly receiver. Never attach either side to a host interface.
+mkfifo /tmp/decisions /tmp/keys
+exec 3<>/tmp/decisions
+exec 4<>/tmp/keys
+wait_for() {
+  for i in $(seq 1 "${3:-150}"); do
+    if grep -q "$1" "$2"; then return; fi
+    sleep 0.1
+  done
+  echo "Missing $1 in $2" >&2
+  tail -5 /tmp/events >&2
+  exit 1
+}
+printf '7\t1\t100/A.JPG\n' >/tmp/view
+start_session() {
+  : >/tmp/events
+  : >/tmp/uart
+  LATE_RECEIVER=${2:-no} NOVA_VM=guest sim-uart &
+  ctl=$!
+  wait_for '^/dev/pts/' /tmp/uart
+  /sbin/ip netns exec camera nova-send -quick -keys -status -ble-mode uart -ble-ibs \
+    -ble-uart "$(cat /tmp/uart)" -seconds 30 -timeout "$1" \
+    -playback /tmp/view /card1/DCIM /card2/DCIM <&4 >/tmp/events 2>/tmp/sender.log &
+  tx=$!
+  if [ "${2:-no}" = yes ]; then
+    wait_for '^ready$' /tmp/late-ready 300
+    /sbin/ip netns exec phone owly receive --iface awdl0 --json --name NovaSim --dir /received <&3 >/tmp/recv 2>/tmp/rx.log &
+    rx=$!
+    wait_for '"event":"ready"' /tmp/recv
+  fi
+  wait_for '^select$' /tmp/events
+}
+check_session() {
+  code=0
+  wait "$tx" || code=$?
+  [ "$code" -eq "$1" ]
+  wait "$ctl"
+  nova-overlay </tmp/events >/tmp/draw
+  [ "$(tail -1 /tmp/draw)" = "$2" ]
+  test -z "$(find /tmp -name 'nova-playback-*')"
+  if [ "$code" != 0 ]; then test -z "$(ls -A /received)"; fi
+}
+answer() {
+  wait_for "\"event\":\"request\",\"id\":$1," /tmp/recv
+  printf '{"id":%s,"accept":%s}\n' "$1" "$2" >&3
+}
+send_selected() {
+  start_session 60s
+  printf 'ok\ndown\nok\n' >&4
+  answer "$1" true
+  check_session 0 'complete fill=320'
+  grep -qx 'progress 100 fill=320' /tmp/draw
+  wait_for "\"event\":\"received\",\"id\":$1," /tmp/recv
+  [ "$(grep -c '"event":"request"' /tmp/recv)" -eq "$1" ]
+}
+: >/tmp/late-ready
+start_session 30s yes
+printf 'ok\nok\n' >&4
+check_session 1 'cancel fill=0'
+echo HWSIM_LATE_DISCOVERY_PASS
+echo HWSIM_CANCEL_PASS
+start_session 30s
+printf '8\t2\t100/A.JPG\n' >/tmp/view.next
+mv /tmp/view.next /tmp/view
+printf 'ok\ndown\nok\n' >&4
+check_session 1 'error fill=0'
+grep -q '回放选片无效或已变化' /tmp/sender.log
+if grep -q request /tmp/recv; then exit 1; fi
+echo HWSIM_STALE_PASS
+start_session 30s
+printf 'ok\ndown\nok\n' >&4
+answer 1 false
+check_session 1 'error fill=0'
+grep -q '未收到接收确认' /tmp/sender.log
+echo HWSIM_DECLINE_PASS
+start_session 3s
+printf 'ok\ndown\nok\n' >&4
+wait_for '"event":"request","id":2,' /tmp/recv
+check_session 1 'error fill=0'
+grep -q '长时间无进展' /tmp/sender.log
+answer 2 false
+echo HWSIM_TIMEOUT_PASS
+printf '9\t1\t100/A.JPG\n' >/tmp/view
+send_selected 3
+[ "$(ls -A /received | wc -l)" -eq 1 ]
+cmp /card1/DCIM/100/A.JPG /received/A.JPG
+size=$(stat -c%s /received/A.JPG)
+test "$size" -ge 13000000
+echo "HWSIM_JPEG_PASS bytes=$size"
+# Reopen after success without rebooting the guest or restarting the receiver.
+# Keep the first image and free its name for a different photo from slot 2.
+mv /received/A.JPG /received/first.JPG
+touch /tmp/camera.stop
+wait "$cam"
+rm /tmp/camera.stop /tmp/camera.peer
+/sbin/ip netns exec camera sim_peer camera &
+cam=$!
+check_link camera
+printf '10\t2\t100/A.JPG\n' >/tmp/view
+send_selected 4
+[ "$(ls -A /received | wc -l)" -eq 2 ]
+cmp /card1/DCIM/100/A.JPG /received/first.JPG
+cmp /card2/DCIM/100/A.JPG /received/A.JPG
+second=$(stat -c%s /received/A.JPG)
+test "$second" -ne "$size"
+echo "HWSIM_REOPEN_PASS bytes=$second"
+for side in camera phone; do
+  packets=$(/sbin/ip netns exec "$side" cat /sys/class/net/owlymon0/statistics/rx_packets)
+  test "$packets" -gt 0
+  echo "HWSIM_RX $side packets=$packets"
+done
+# The link must fail once the other virtual radio is gone.
+kill "$rx"
+wait "$rx" 2>/dev/null || :
+touch /tmp/phone.stop
+wait "$phone"
+rc=0
+/sbin/ip netns exec camera ping6 -c 1 -W 2 "$(cat /tmp/camera.peer)%awdl0" >/tmp/ping || rc=$?
+test "$rc" = 1
+grep -q '0 packets received' /tmp/ping
+/sbin/ip netns exec camera test -d /sys/class/net/awdl0
+echo PEER_OFFLINE_PASS
+touch /tmp/camera.stop
+wait "$cam"
+echo NOVA_HWSIM_PASS

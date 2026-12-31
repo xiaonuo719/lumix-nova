@@ -75,6 +75,59 @@ func TestSDIOWithoutPHY(t *testing.T) {
 	}
 }
 
+func TestSDIOBinding(t *testing.T) {
+	root := t.TempDir()
+	device := root + "/sys/bus/sdio/devices/mmc0:0001:1"
+	driver := root + "/sys/bus/sdio/drivers/example"
+	for _, dir := range []string{device, driver, root + "/sys/module/sdd", root + "/sys/module/wlan", root + "/sys/module/sdhci_milbeaut"} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(wantDriver, wantModule string) {
+		t.Helper()
+		report := collectRuntime(root, "")
+		got := report["sdio_functions"].([]function)
+		if len(got) != 1 || got[0].Driver != wantDriver || got[0].Module != wantModule {
+			t.Fatalf("got %+v, want driver %s and module %s", got, wantDriver, wantModule)
+		}
+		for _, name := range []string{"sdd", "wlan", "sdhci_milbeaut"} {
+			if report["sys_module_"+name] != "present" {
+				t.Fatalf("missing independent sysfs state for %s", name)
+			}
+		}
+	}
+
+	// A loaded module is not proof of a binding. A driver may also be built in.
+	check("unknown", "unknown")
+	if err := os.Symlink("../../drivers/example", device+"/driver"); err != nil {
+		t.Fatal(err)
+	}
+	check("example", "unknown")
+	if err := os.Symlink("../../../../module/wlan", driver+"/module"); err != nil {
+		t.Fatal(err)
+	}
+	check("example", "wlan")
+	if err := os.Remove(driver + "/module"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../../module/missing", driver+"/module"); err != nil {
+		t.Fatal(err)
+	}
+	check("example", "unknown")
+	// Matching basenames alone must not establish module ownership.
+	if err := os.Remove(driver + "/module"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(driver+"/wlan", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("wlan", driver+"/module"); err != nil {
+		t.Fatal(err)
+	}
+	check("example", "unknown")
+}
+
 func TestBoard(t *testing.T) {
 	root := t.TempDir()
 	if got := board(root); got != "unknown" {

@@ -11,6 +11,7 @@ Our goal is to select a full-resolution JPEG in camera playback, choose a nearby
 | Environment | Evidence | Remaining question |
 |---|---|---|
 | Camera | [Read-only diagnostics](research/m3.md) confirmed firmware identity and [Wi-Fi state](stage1/wifi-recon-snapshot.json). | Can a temporary application run and exit cleanly? |
+| Stock 0274 RAM experiment | [The device report](research/ram-inject-20261231.md) records restoration of the test value and command execution. | Nova startup, clean exit and recovery after reboot remain unverified. |
 | Linux NAS and iPhone | [One 1080×1080 image arrived](sender/integration/m1.md) using Owly directly. | Nova Send was outside this test. File identity was not checked. |
 | ARM64 QEMU | [Nova Send](sender/README.md) transferred a synthetic 21,896,213-byte JPEG over virtual networking with a byte-for-byte match on 160 MiB guests running Linux 4.19 and 6.1. | Camera throughput and reliability remain unknown. |
 | Simulated controls | [BLE](sender/ble/) and [overlay](sender/overlay/README.md) tests cover prototype behavior. | Physical buttons, screen and Bluetooth remain unverified. |
@@ -22,7 +23,7 @@ Our goal is to select a full-resolution JPEG in camera playback, choose a nearby
 - [QCA9377-3 SDIO and AWDL compatibility](docs/issues/wireless.md)
 - [Mapping the current playback selection to a JPEG](docs/issues/playback.md)
 
-The [radio tools](radio-gate/README.md) cover enumeration, dry runs and passive statistics. Full wireless validation is still pending. If a configuration proves unsuitable, we will document the limitation and reassess native AirDrop options.
+The [radio tools](radio-gate/README.md) cover enumeration, dry runs, explicitly confirmed transmit tests and passive statistics. [Two camera snapshots](research/m3.md) differ in their loaded modules. Neither confirms the SDIO driver binding. Full wireless validation is still pending. If a configuration proves unsuitable, we will document the limitation and reassess native AirDrop options.
 
 VividGate Lite inspired the temporary setup and camera interaction design. Its [loopback experiment](sender/cmd/nova-lite/README.md) remains for historical reference. Hotspot galleries, Live Photos and phone companion apps are outside scope.
 

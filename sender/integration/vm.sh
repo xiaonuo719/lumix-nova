@@ -21,6 +21,7 @@ if [[ ${NOVA_OVERLAY:-0} == 1 ]]; then
   test -z "${BUNDLE:-}" || test -x "$root/bin/nova-overlay"
   test -n "${BUNDLE:-}" || cp ../../dist/nova-overlay-arm64 "$root/bin/nova-overlay"
 fi
+if [[ ${NOVA_PLAYBACK:-0} == 1 ]]; then touch "$root/test-playback"; fi
 cp init "$root/"
 chmod +x "$root/init"
 ffmpeg -v error -f lavfi -i "nullsrc=s=6720x4480,geq=lum=random(1)*255:cb=128:cr=128" -frames:v 1 -q:v 2 "$root/src.jpg"
@@ -35,4 +36,7 @@ grep -q '已发送 100%' "$root/result"
 grep -q NO_LINK_PASS "$root/result"
 if [[ ${NOVA_OVERLAY:-0} == 1 ]]; then
   grep -q NOVA_OVERLAY_PASS "$root/result"
+fi
+if [[ ${NOVA_PLAYBACK:-0} == 1 ]]; then
+  grep -q NOVA_PLAYBACK_PASS "$root/result"
 fi

@@ -1,12 +1,14 @@
 # QCA9377-3 SDIO + UART 蓝牙在 DC-S5M2X 上运行原生 AirDrop（AWDL + BLE 唤醒）可行性调研
 
 > 日期：2026-12-31 ｜ 目标机型：Panasonic DC-S5M2X（`MC8223X`，国行 FW V2.7 / `0274`，Linux `4.19.124` aarch64）
-> 无线模组：Murata Type 1PJ（`VPYLBEE5ZZ1PJ` / `LBEE5ZZ1PJ`）— Qualcomm **QCA9377-3**（1×1 802.11ac SDIO Wi-Fi + QCA Rome UART BT 5.0）
+> [北美版认证资料](airdrop.md)对应的无线模组（国行待核实）：Murata Type 1PJ（`VPYLBEE5ZZ1PJ` / `LBEE5ZZ1PJ`）— Qualcomm **QCA9377-3**（1×1 802.11ac SDIO Wi-Fi + QCA Rome UART BT 5.0）
 > 证据范围：只读核查本地松下 GPL 内核树 `~/.cache/nova-build/m3/linux-4.19.124`、解析配置 `~/.cache/nova-build/m3/out/.config`、实机内存导出的 [`stage1/kallsyms.txt`](../stage1/kallsyms.txt)（72,706 条内建符号）、[`research/airdrop.md`](airdrop.md)、[`research/m3.md`](m3.md)，以及上游仓库 `Th0rgal/qualcomm-airdrop`、`t4t5/owly`、`zheznanohana/nekodrop`、`doubleloves/lumix-s5m2x-research`、`Gordon-shin/lumix-s5m2x-research` 与 Linux `v6.6` 主线 `ath10k` 源码。
 
 ---
 
 ## 执行摘要（结论先行）
+
+[双模拟网卡验证](../sender/integration/hwsim/README.md)已在松下公开的 4.19.124 源码和 QEMU virt 配置上通过。无线链路使用 mac80211_hwsim。国行机内可见的模块与 SDIO 驱动绑定需[分开核对](m3.md)，下表的硬件判断仍待真机复核。
 
 | 维度 | 结论 | 核心依据与风险 |
 |---|---|---|

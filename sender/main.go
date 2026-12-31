@@ -73,35 +73,53 @@ type photo struct {
 	path          string
 	info          os.FileInfo
 	width, height int
+	playback      *playbackSelection
 }
 
 func inspect(path string) (photo, error) {
+	p, f, err := openPhoto(path)
+	if err == nil {
+		f.Close()
+	}
+	return p, err
+}
+
+func sameFileVersion(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func openPhoto(path string) (photo, *os.File, error) {
 	var p photo
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return p, err
+		return p, nil, err
 	}
 	ext := strings.ToLower(filepath.Ext(abs))
 	if (ext != ".jpg" && ext != ".jpeg") || !printable(filepath.Base(abs)) {
-		return p, errors.New("仅支持 JPEG")
+		return p, nil, errors.New("仅支持 JPEG")
 	}
 	info, err := os.Lstat(abs)
 	if err != nil {
-		return p, err
+		return p, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return p, errors.New("请选择普通文件")
+		return p, nil, errors.New("请选择普通文件")
 	}
 	f, err := os.Open(abs)
 	if err != nil {
-		return p, err
+		return p, nil, err
 	}
-	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !sameFileVersion(info, opened) {
+		f.Close()
+		return p, nil, errors.New("打开时照片已变化")
+	}
 	cfg, err := jpeg.DecodeConfig(f)
 	if err != nil {
-		return p, fmt.Errorf("无法解析 JPEG 头: %w", err)
+		f.Close()
+		return p, nil, fmt.Errorf("无法解析 JPEG 头: %w", err)
 	}
-	return photo{abs, info, cfg.Width, cfg.Height}, nil
+	return photo{path: abs, info: opened, width: cfg.Width, height: cfg.Height}, f, nil
 }
 
 var browseStopGrace = 1500 * time.Millisecond
@@ -187,12 +205,26 @@ func selectPhotos(paths []string) ([]photo, error) {
 
 func send(ctx context.Context, bin string, photos []photo, to receiver, timeout time.Duration, out io.Writer) error {
 	args := []string{"send", "--to", to.ID, "--"}
+	var pinned *os.File
 	for _, p := range photos {
+		if view := p.playback; view != nil {
+			if len(photos) != 1 {
+				return errors.New("回放模式仅支持单张照片")
+			}
+			path, err := view.backendPath(p)
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(filepath.Dir(path))
+			pinned = view.file
+			args = append(args, path)
+			continue
+		}
 		current, err := inspect(p.path)
 		if err != nil {
 			return err
 		}
-		if !os.SameFile(p.info, current.info) || p.info.Size() != current.info.Size() || !p.info.ModTime().Equal(current.info.ModTime()) {
+		if !sameFileVersion(p.info, current.info) {
 			return errors.New("照片已变化，取消发送")
 		}
 		args = append(args, p.path)
@@ -203,11 +235,16 @@ func send(ctx context.Context, bin string, photos []photo, to receiver, timeout 
 	timer := time.AfterFunc(timeout, func() { cancel(context.DeadlineExceeded) })
 	defer timer.Stop()
 	cmd := backend(ctx, bin, args...)
+	if pinned != nil {
+		cmd.ExtraFiles = []*os.File{pinned}
+	}
 	meter := &progress{onAccept: settings(ctx).accepted, onComplete: func(elapsed time.Duration) {
 		timer.Reset(max(timeout, min(120*time.Second, max(30*time.Second, elapsed/5))+5*time.Second))
 	}, out: out, started: time.Now(), touch: func() { timer.Reset(timeout) }}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Stderr = meter
+	emit(out, "request")
+	fmt.Fprintln(out, "已请求 Owly 发送，请查看接收端。")
 	err := cmd.Run()
 	if !meter.acceptedAt.IsZero() {
 		fmt.Fprintf(out, "接受后至发送命令结束用时 %v\n", time.Since(meter.acceptedAt).Round(time.Millisecond))
@@ -260,8 +297,6 @@ func run(ctx context.Context, bin string, photos []photo, scanner controls, out 
 	if !scanner.confirm(out) {
 		return errCancelled
 	}
-	emit(out, "request")
-	fmt.Fprintln(out, "已请求 Owly 发送，请查看接收端。")
 	if err = send(ctx, bin, photos, r, timeout, out); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("投送长时间无进展，请核对接收结果，未自动重试: %w", err)
@@ -279,17 +314,24 @@ func main() {
 	timeout := flag.Duration("timeout", 90*time.Second, "等待接受或字节数增长的最长时间")
 	radio := flag.Bool("radio", false, "由 Nova 临时管理 Owly 无线会话，可能中断普通 Wi-Fi")
 	dcim := flag.Bool("dcim", false, "从一个或多个 DCIM 目录选片")
+	playback := flag.Bool("playback", false, "实验回放选片，参数为状态文件和按卡槽排列的 DCIM 目录")
 	keys := flag.Bool("keys", false, "逐行按键输入 up/down/ok/next/back")
 	flag.Parse()
-	if flag.NArg() < 1 || *seconds < 1 || *seconds > 60 || *timeout <= 0 {
-		fmt.Fprintln(os.Stderr, "nova-send [-keys] [-status] [-quick] [-dcim] [-radio] [-seconds 10] [-timeout 90s] photo.JPG ...")
+	if flag.NArg() < 1 || (*playback && (*dcim || flag.NArg() < 2 || flag.NArg() > 3)) || *seconds < 1 || *seconds > 60 || *timeout <= 0 {
+		fmt.Fprintln(os.Stderr, "nova-send [-keys] [-status] [-quick] [-radio] [-seconds 10] [-timeout 90s] (photo.JPG ... | -dcim DIR ... | -playback STATE DIR1 [DIR2])")
 		os.Exit(2)
 	}
 	var out io.Writer = os.Stdout
 	if *status {
 		out = statusOutput{Writer: os.Stderr, stream: os.Stdout}
 	}
-	if err := session(*keys, *dcim, *radio, flag.Args(), *seconds, *timeout, *quick, out); err != nil {
+	var source PhotoSource = fileSource(flag.Args())
+	if *dcim {
+		source = dcimSource(flag.Args())
+	} else if *playback {
+		source = playbackSource{state: flag.Arg(0), roots: flag.Args()[1:]}
+	}
+	if err := session(*keys, *radio, source, *seconds, *timeout, *quick, out); err != nil {
 		if errors.Is(err, errCancelled) {
 			emit(out, "cancel")
 		} else {
@@ -301,19 +343,16 @@ func main() {
 	emit(out, "complete")
 }
 
-func session(keys, dcim, manage bool, paths []string, seconds int, timeout time.Duration, quick bool, out io.Writer) error {
+func session(keys, manage bool, source PhotoSource, seconds int, timeout time.Duration, quick bool, out io.Writer) error {
 	scanner := controls{bufio.NewScanner(os.Stdin), keys}
-	var source PhotoSource = fileSource(paths)
-	if dcim {
-		source = dcimSource(paths)
-	}
-	paths, err := source.Select(scanner, out)
+	photos, err := source.Select(scanner, out)
 	if err != nil {
 		return err
 	}
-	photos, err := selectPhotos(paths)
-	if err != nil {
-		return err
+	for _, p := range photos {
+		if p.playback != nil {
+			defer p.playback.file.Close()
+		}
 	}
 	bin, err := exec.LookPath("owly")
 	if err != nil {

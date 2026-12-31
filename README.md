@@ -6,7 +6,7 @@
 
 > **研发中，暂无可安装的相机版本。** 已验证 Linux 主机向实体 iPhone 投送测试图。S5M2X 机内直发成功记录为 **0**。首个验收机型为国行 DC-S5M2X（MC8223X），固件 2.7（0274），Linux 4.19.124 ARM64。
 
-**2026-12-31 真机进展** · 国行 0274 已有 RAM 写入、回读、还原以及机内命令执行的[实测记录](research/ram-inject-20261231.md)。测试位置的原值已写回，整机重启恢复、独立运行 Nova 和相机无线直发仍未验证。
+**2026-12-31 真机进展** · 国行 0274 已有 RAM 写入、回读、还原以及机内命令执行的[实测记录](research/ram-inject-20261231.md)，阶段复盘与瓶颈判断见[2026-12-31 状态总结](research/status-20261231.md)。测试位置的原值已写回，整机重启恢复、独立运行 Nova 和相机无线直发仍未验证。
 
 ## 目标架构
 
@@ -30,6 +30,7 @@ flowchart LR
 | [机内 RAM 实验](research/ram-inject-20261231.md) | 真机日志记录了命令执行标记，进程身份为 `uid=0` | 退出和重启后拍照、回放、Wi-Fi 与蓝牙能否正常工作 |
 | [实体 iPhone 接收](sender/integration/m1.md) | NAS 直接调用 Owly，用户确认收到一张 1080×1080 测试图 | 该次未使用 Nova Send，未比对接收文件字节 |
 | [ARM64 发送程序](sender/README.md) | 160 MiB QEMU 4.19 / 6.1，虚拟网络传输 21,896,213 字节合成 JPEG 并逐字节核对 | 机身原图直发、速度及稳定性 |
+| [模拟 Wi-Fi 与 AWDL](sender/integration/hwsim/README.md) | ARM64 QEMU 4.19.124，禁用 veth，双模拟网卡连续 3 轮通过双向发现与 24 MP JPEG 比对 | QCA9377-3、原厂驱动及实体 iPhone 互通 |
 | [BLE](sender/ble/) 与 [机身交互](sender/overlay/README.md) | 广播控制已做模拟测试，进度图层与按键原型已在模拟环境验证 | 机身蓝牙、当前照片映射、实体按键与屏幕 |
 | [QCA9377-3 SDIO](research/qca9377-awdl.md) | [离线 ABI 审计](radio-kmod/)核对 8,028 项导出 CRC、6 个模块与 818 项导入版本 | 真机驱动运行及 AWDL 能力尚无结论 |
 

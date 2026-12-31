@@ -1,0 +1,85 @@
+#!/bin/bash
+# Build a QEMU virt kernel from the Panasonic GPL tree, never a camera image.
+set -euo pipefail
+cd "$(dirname "$0")"
+src=${KERNEL_SRC:?Set KERNEL_SRC to the extracted S5M2X linux-4.19.124 tree}
+out=${VIRT_ROOT:-"$PWD/../../.tmp/arm-virt-419124"}
+export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/virt.config" <<'CONFIG'
+CONFIG_LOCALVERSION="-nova-virt"
+CONFIG_LOCALVERSION_AUTO=n
+CONFIG_ARCH_VEXPRESS=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_DEVTMPFS=y
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+CONFIG_UNIX98_PTYS=y
+CONFIG_TMPFS=y
+CONFIG_SYSFS=y
+CONFIG_PROC_FS=y
+CONFIG_NET=y
+CONFIG_INET=y
+CONFIG_IPV6=y
+CONFIG_UNIX=y
+CONFIG_PACKET=y
+CONFIG_NETDEVICES=y
+CONFIG_NET_CORE=y
+CONFIG_VETH=n
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_NO_HZ_IDLE=y
+CONFIG_TUN=y
+CONFIG_BINFMT_ELF=y
+CONFIG_BINFMT_SCRIPT=y
+CONFIG_IKCONFIG=y
+CONFIG_IKCONFIG_PROC=y
+CONFIG_NR_CPUS=4
+CONFIG_MODULES=n
+CONFIG_PVC=n
+CONFIG_PVC_DEVEXMEM=n
+CONFIG_SOUND=n
+CONFIG_DRM=n
+CONFIG_USB_SUPPORT=n
+CONFIG_WLAN=y
+CONFIG_ETHERNET=n
+CONFIG_WIRELESS=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y
+CONFIG_MAC80211_HWSIM=y
+CONFIG_NAMESPACES=y
+CONFIG_NET_NS=y
+CONFIG_SYSVIPC=y
+CONFIG_NET_SCHED=y
+CONFIG_RFKILL=y
+CONFIG_DEBUG_INFO=n
+CONFIG_ARM64_4K_PAGES=y
+CONFIG_ARM64_VA_BITS_39=y
+CONFIG_ARM64_64K_PAGES=n
+CONFIG_ARM64_VA_BITS_48=n
+CONFIG_RTC_CLASS=y
+CONFIG_RTC_DRV_PL031=y
+CONFIG_HW_RANDOM=y
+CONFIG_HW_RANDOM_VIRTIO=y
+CONFIG_VIRTIO_MMIO=y
+CONFIG_VIRTIO_MENU=y
+CONFIG_POWER_RESET=y
+CONFIG_POWER_RESET_SYSCON=y
+CONFIG_POWER_RESET_SYSCON_POWEROFF=y
+CONFIG
+build=(make -f Makefile ARCH=arm64 CROSS_COMPILE="$CROSS_COMPILE" -C "$src" O="$work" -j"${JOBS:-8}")
+if [[ -n ${NOVA_CC_INCLUDE:-} ]]; then
+  build+=("NOSTDINC_FLAGS=-nostdinc -isystem $NOVA_CC_INCLUDE")
+fi
+KCONFIG_ALLCONFIG="$work/virt.config" "${build[@]}" alldefconfig
+for key in BINFMT_ELF BINFMT_SCRIPT BLK_DEV_INITRD SERIAL_AMBA_PL011_CONSOLE TMPFS UNIX98_PTYS DEVTMPFS HIGH_RES_TIMERS IPV6 TUN MAC80211_HWSIM NET_NS; do
+  grep -qx "CONFIG_$key=y" "$work/.config" || { echo "Missing CONFIG_$key" >&2; exit 1; }
+done
+grep -qx "# CONFIG_VETH is not set" "$work/.config"
+"${build[@]}" KCFLAGS=-Wno-error Image
+grep -qx '4.19.124-nova-virt' "$work/include/config/kernel.release"
+mkdir -p "$out"/{bin,boot}
+cp "$ARM_ROOT/bin/busybox" "$out/bin/"
+cp "$work/.config" "$out/boot/config-4.19.124-nova-virt"
+cp "$work/arch/arm64/boot/Image" "$out/boot/vmlinuz-4.19.124-nova-virt"
+echo NOVA_VIRT_KERNEL_PASS

@@ -2,14 +2,14 @@
 
 本文件记录在国行 **DC-S5M2X / 固件 V2.7（`0274`）** 上，仅通过 USB 服务模式
 （`04da:fffe` → Windows `COM12`）完成的纯 RAM 实测。**全程不写 flash / EEPROM / eMMC，
-断电重启即完全恢复原厂状态。**
+尚未验证断电重启后的整机恢复。**
 
 ## 1. 结果摘要
 
 | 步骤 | 结果 |
 |---|---|
 | `hj.py identity` | `DC-S5M2X 0274 confirmed` |
-| `hj.py status` / `dmesg` / `modules` | 只读抓取，存 `captures/`；`WAIT_FNPTR` 为原厂值，无线驱动是厂商 `sdd`（非 `ath10k`），无 `wlan.ko` |
+| `hj.py status` / `dmesg` / `modules` | 只读抓取，存 `captures/`；`WAIT_FNPTR` 为原厂值，此次可见 `sdd`，未见 `wlan`。与 [Wi-Fi 开启时的记录](m3.md)对照后，SDIO 驱动绑定仍待确认 |
 | `dump_dfs.py` 导出 `dfs` 进程 ELF | 修复 ELF 程序头解析 bug 后成功：`captures/dfs-s5m2x.bin`（479,916 B，pid 114） |
 | **Gate A：`eq` 真机写入** | `ramwrite.py probe` 在 dfs 头页物理别名 `0x10d3862a8` 写 `0x5a5a5a5aa5a5a5a5` → 回读一致 → 写回原值；`eq` 在 `0274` 上可用 |
 | **Gate B：执行权** | 篡改 `dfs` 的 `GOT[select]` 指向 text 末尾零填充代码洞中的桩，桩成功执行；最终以 `dfs` 身份（`uid=0 gid=0`）通过 `system@plt` 执行 shell 命令并在内核日志写出 `NOVA_OK` |
@@ -93,7 +93,5 @@
 
 ## 5. 边界与后续
 
-- 该通路是**易失的**：只写 CPU3 Linux DDR，不写 flash/eMMC/EEPROM；断电重启后
-  `dfs` 恢复原厂（尚未重启验证但内存中无持久化路径）。
-- 尚未完成：常驻载荷 / 受控的文件传输通道（把 `owly` 等推入相机并运行）、
-  QCA9377-3 的 `sdd` 驱动能力实测（Gate 1b，当前唯一生死点）。
+- 实验记录的写入目标为 CPU3 Linux DDR。Gate A 的原值还原仅覆盖该次测试的位置。仍需单独验证退出、重启及拍照、回放、Wi-Fi、蓝牙恢复。
+- 还缺少机内应用运行与文件传输、QCA9377-3 SDIO 驱动绑定和独立空口验证（Gate 1b）的实测结果。

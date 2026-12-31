@@ -138,7 +138,30 @@ func readTrim(path string) string {
 	return strings.TrimSpace(string(b))
 }
 
-type function struct{ Vendor, Device, Driver string }
+type function struct{ Vendor, Device, Driver, Module string }
+
+// A driver can have a different name from its module, or be built in.
+// Only attribute a module through this function's live sysfs binding.
+func sdioBinding(root, device string) (string, string) {
+	driver := link(device + "driver")
+	if driver == "unknown" {
+		return driver, "unknown"
+	}
+	path := device + "driver/module"
+	module := link(path)
+	if module == "unknown" {
+		return driver, "unknown"
+	}
+	target, err := os.Stat(path)
+	expected, lookupErr := os.Stat(root + "/sys/module/" + module)
+	if link(device+"driver") != driver {
+		return "unknown", "unknown"
+	}
+	if err != nil || lookupErr != nil || !target.IsDir() || !os.SameFile(target, expected) {
+		return driver, "unknown"
+	}
+	return driver, module
+}
 
 func sdio(root string) []function {
 	dir := root + "/sys/bus/sdio/devices"
@@ -149,7 +172,11 @@ func sdio(root string) []function {
 	out := []function{}
 	for _, id := range ids {
 		d := dir + "/" + id + "/"
-		out = append(out, function{readTrim(d + "vendor"), readTrim(d + "device"), link(d + "driver")})
+		driver, module := sdioBinding(root, d)
+		out = append(out, function{
+			Vendor: readTrim(d + "vendor"), Device: readTrim(d + "device"),
+			Driver: driver, Module: module,
+		})
 	}
 	return out
 }
@@ -340,7 +367,7 @@ func collectRuntime(root, pathEnv string) map[string]any {
 	} else {
 		out["config"] = "unavailable"
 	}
-	for _, m := range []string{"cfg80211", "mac80211", "wlan", "tun", "btqca", "hci_uart"} {
+	for _, m := range []string{"cfg80211", "mac80211", "wlan", "sdd", "sdhci_milbeaut", "ath10k_sdio", "tun", "btqca", "hci_uart"} {
 		out["sys_module_"+m] = state(root+"/sys/module/"+m, os.ModeDir)
 	}
 	return out

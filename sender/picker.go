@@ -105,18 +105,22 @@ func pick(list []entry, in *bufio.Scanner, out io.Writer) ([]string, error) {
 
 // PhotoSource resolves the current selection before any radio is started.
 type PhotoSource interface {
-	Select(controls, io.Writer) ([]string, error)
+	Select(controls, io.Writer) ([]photo, error)
 }
 type fileSource []string
 
-func (f fileSource) Select(controls, io.Writer) ([]string, error) { return f, nil }
+func (f fileSource) Select(controls, io.Writer) ([]photo, error) { return selectPhotos(f) }
 
 type dcimSource []string
 
-func (d dcimSource) Select(c controls, out io.Writer) ([]string, error) {
+func (d dcimSource) Select(c controls, out io.Writer) ([]photo, error) {
 	list, err := catalog(d)
 	if err != nil {
 		return nil, err
 	}
-	return c.photos(list, out)
+	paths, err := c.photos(list, out)
+	if err != nil {
+		return nil, err
+	}
+	return selectPhotos(paths)
 }

@@ -49,3 +49,23 @@ cmp /card1/DCIM/100/src.jpg /received/src.jpg
 cmp "/card2/DCIM/101/second JPG.jpeg" "/received/second JPG.jpeg"
 [ "$(ls /received | wc -l)" -eq 2 ]
 echo ARM64_NOVA_PASS
+
+if [ -f /test-playback ]; then
+  # Two different JPEGs with the same relative name. Select only card 1.
+  rm /received/src.jpg "/received/second JPG.jpeg"
+  mkdir -p /card2/DCIM/100
+  ln "/card2/DCIM/101/second JPG.jpeg" /card2/DCIM/100/src.jpg
+  printf '7\t1\t100/src.jpg\n' >/tmp/view
+  playback() {
+    nova-send -ble-mode off -keys -status -playback -seconds 4 -timeout 30s /tmp/view /card1/DCIM /card2/DCIM
+  }
+  if printf 'ok\nok\n' | playback >/tmp/events; then exit 1; fi
+  grep -qx cancel /tmp/events
+  test -z "$(ls -A /received)"
+  printf 'ok\ndown\nok\n' | playback >/tmp/events
+  grep -qx complete /tmp/events
+  cmp /card1/DCIM/100/src.jpg /received/src.jpg
+  [ "$(ls /received | wc -l)" -eq 1 ]
+  test -z "$(find /tmp -name 'nova-playback-*')"
+  echo NOVA_PLAYBACK_PASS
+fi
