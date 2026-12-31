@@ -79,4 +79,7 @@ python3 -B -m unittest discover -s radio-gate -p "test_*.py" -v
 | **[Gordon-shin/lumix-s5m2x-research](https://github.com/Gordon-shin/lumix-s5m2x-research)** | 见原仓 | 参考 DC-S5M2X 服务模式 USB 枚举观察与 rootfs/模块结构分析。 |
 | **[xiaosuhuai/vividgate](https://github.com/xiaosuhuai/vividgate)** | [后续源码快照](https://github.com/xiaosuhuai/vividgate/tree/ce49bf1fa17a0c0d57579571a2ceb31ddb466818)含 MIT 许可 | 借鉴临时运行与机身交互设计。v1.0-rc1 标签未见根目录 LICENSE，版本区别见 [M3](research/m3.md)。 |
 | **[1RHorizon/lumix-s5m2x-ai-af](https://github.com/1RHorizon/lumix-s5m2x-ai-af)** | 见原仓 | 参考同机型（DC-S5M2X）研究背景与硬件对照。 |
+| **[latteye/lumix-s9-hdr](https://github.com/latteye/lumix-s9-hdr)** | MITNC-1.0 | 仅参考其纯文本配置分离、多锚点预检、组合键唤醒、OSD 脏矩形局部刷新及 Unicorn ARM64 硬件写陷阱离线测试思路（见 [生态调研](research/s9-ecosystem-lessons.md)）；**未拷贝其源码**。 |
+| **[wlxz-v/latent-venus](https://github.com/wlxz-v/latent-venus)** | 见原仓 | 仅参考其启动锚点/热重入守卫、OSD 属性存档复原核对、黑匣子日志与打包规范（见 [生态调研](research/s9-ecosystem-lessons.md)）；**不采用其 Flash 持久化底座**。 |
+| **[hesperus-project/hesperus-emulator](https://github.com/hesperus-project/hesperus-emulator)** | GPL-3.0-or-later | 仅作同代 Venus Engine 硬件架构与离线仿真边界的只读文档参考（见 [生态调研](research/s9-ecosystem-lessons.md)）；**未拷贝或链接其 GPLv3 源码**。 |
 | **Panasonic OSS（[DC-S5M2X](https://ospo.panasonic.com/oss/dsc/DC-S5M2X.html) / [DC-S9](https://ospo.panasonic.com/oss/dsc/DC-S9.html)）** | GPL-2.0 | 官方公开 Linux `4.19.124` 内核源码与板级配置（`MC8223X` / `MC8259`），用于内核配置对照与 `radio-kmod/` 的 `backports` ABI 核验。 |

@@ -29,6 +29,7 @@
    - 无线可行性与 Gate 0–2 门禁标准：`research/qca9377-awdl.md`
    - M3 机内条件与实机联机记录：`research/m3.md`
    - 发送端与 QEMU 复测说明：`sender/README.md`、`sender/overlay/README.md`
+   - 同平台开源生态调研与可吸收工程经验：`research/s9-ecosystem-lessons.md`
 
 ---
 
