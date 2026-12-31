@@ -3,6 +3,7 @@ package ble
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -47,13 +48,14 @@ func unwrap(e error) error {
 	}
 	return e
 }
-func TestPTY(t *testing.T) {
+func newPTY(t *testing.T) (*os.File, Config, func() syscall.Termios) {
+	t.Helper()
 	fd, e := syscall.Open("/dev/ptmx", syscall.O_RDWR|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if e != nil {
 		t.Fatal(e)
 	}
 	m := os.NewFile(uintptr(fd), "master")
-	defer m.Close()
+	t.Cleanup(func() { m.Close() })
 	var n uint32
 	for _, op := range []uintptr{syscall.TIOCSPTLCK, syscall.TIOCGPTN} {
 		if _, _, err := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), op, uintptr(unsafe.Pointer(&n))); err != 0 {
@@ -65,13 +67,63 @@ func TestPTY(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer slave.Close()
+	t.Cleanup(func() { slave.Close() })
 	term := func() (v syscall.Termios) {
 		if e := ioctl(slave.Fd(), syscall.TCGETS, &v); e != nil {
 			t.Fatal(e)
 		}
 		return
 	}
+	return m, cfg, term
+}
+
+func TestPTYTimeoutRecovery(t *testing.T) {
+	_, cfg, term := newPTY(t)
+	before := term()
+	p, err := openPort(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := term()
+	if active == before {
+		p.Close()
+		t.Fatal("test did not change serial settings")
+	}
+	if second, err := openPort(cfg); !errors.Is(err, syscall.EWOULDBLOCK) {
+		if second != nil {
+			second.Close()
+		}
+		p.Close()
+		t.Fatalf("expected exclusive UART ownership, got %v", err)
+	}
+	if term() != active {
+		p.Close()
+		t.Fatal("second session changed UART settings")
+	}
+
+	// The simulated controller never acknowledges wake or shutdown.
+	h := controller{p, cfg, false, 50 * time.Millisecond}
+	err = h.run(context.Background(), nil, nil, time.Second, time.Second)
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected timeout, got %v", err)
+	}
+	if term() != before {
+		t.Fatal("settings not restored after timeout")
+	}
+	next, err := openPort(cfg)
+	if err != nil {
+		t.Fatalf("reopen after timeout: %v", err)
+	}
+	if err := next.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if term() != before {
+		t.Fatal("settings changed after second session")
+	}
+}
+
+func TestPTY(t *testing.T) {
+	m, cfg, term := newPTY(t)
 	before := term()
 	p, e := openPort(cfg)
 	if e != nil {

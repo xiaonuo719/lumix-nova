@@ -17,6 +17,18 @@
 
 只统计相机直发。每次按[贡献指南](CONTRIBUTING.md)提交脱敏摘要。
 
+## 设计取舍
+
+每项改动先回答两个问题。它解决了哪一步直发失败？怎样复现并证明问题已解决？以下取舍依据[历史调研与来源](https://github.com/xiaonuo719/lumix-nova/tree/2f2049790231cc8132784b8093916ccc7d4b0080/research)和当前实现。
+
+| 需要避免的问题 | 已采用的做法 | 保留的边界 |
+|---|---|---|
+| 发错照片或误触发送 | 借鉴 VividGate 的机身操作流程。[回放选片](sender/playback.go)绑定卡槽、路径、版本和已打开文件，发送前复核。[确认框](sender/controls.go)默认取消 | 依赖真机提供可靠的回放状态。无法确认时停止，不猜最新文件，不引入热点相册 |
+| 大图占满内存或慢链路误超时 | 复用 Owly，参考 NekoDrop 的有界传输。[补丁](sender/integration/patches/)用两个队列槽，每块最多 128 KiB。按上传耗时的五分之一等待最终响应，限制在 30–120 秒 | 队列容量不代表进程总内存。未实现动态缩块。先测真机峰值和停顿，再决定是否调整 |
+| 蓝牙占用或退出后无法再次发送 | 参考 NekoDrop 的分阶段广播和 Latent Venus 的状态恢复。UART 模式下发现后停止轮换，接受后停播。[伪串口测试](sender/ble/ble_linux_test.go)核对独占、超时恢复和再次打开 | 串口参数恢复不代表原厂蓝牙服务已恢复。整机仍须复测，不做持久自启 |
+| 图层影响取景 | 通过 Lumix-Core [绘制底部状态条](sender/overlay/nova.c)，绘制时不做 I/O，录像时隐藏 | 借鉴 S9 HDR 的局部绘制原则。未验证底层只刷新局部区域，不移植 S9 快捷键或整套菜单 |
+| 把模拟通过当作真机兼容 | 参考 Qualcomm AirDrop 的独立观察方法。[模拟网卡](sender/integration/hwsim/README.md)验证协议，[无线验证](radio-gate/README.md)区分收发与硬件应答 | Hesperus 的 S9 模型、松下内核配置、Gordon-shin 的模块清单和 1RHorizon 的对焦案例都无法证明本机无线可用。以 0274 实测为准 |
+
 ## 实验边界
 
 只做只读诊断或经核验的易失性运行。临时数据仅用进程 RAM 或已核验的 tmpfs。禁止 HJ 写命令、刷机及写入 NAND、EEPROM、Flash 或存储卡。不要假定重启即可恢复。NAS 上不用 sudo，不修改系统服务，串口仅沿用无特权容器。构建缓存放在项目 .tmp/ 或已有的 ~/.cache/nova-build/。
