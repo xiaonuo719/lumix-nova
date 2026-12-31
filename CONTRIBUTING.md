@@ -25,3 +25,7 @@ Use read-only diagnostics or verified volatile execution. Avoid persistent write
 请从仓库根目录运行[离线测试](README.md#无需相机的本地测试)，说明改动范围、结果和未覆盖项。补丁请注明上游版本和授权来源。
 
 Run the [offline tests](README_EN.md#offline-tests). Describe scope, results and untested cases. Cite upstream revisions and license terms for third-party material. Keep [Owly](sender/integration/OWLY-LICENSE) and [Lumix-Core](sender/overlay/LUMIX-CORE-LICENSE) notices intact. A repository-wide license for original work has not yet been selected.
+
+## 范围与历史 · Scope and history
+
+提交请说明改动验证了哪一步机内直发流程。保留必要的依赖版本、许可和可复现测试。历史调研、旁支实验和完整来源说明见[精简前的快照](https://github.com/xiaonuo719/lumix-nova/tree/2f2049790231cc8132784b8093916ccc7d4b0080)。请勿提交原始抓取、固件、符号表或第三方源码镜像。

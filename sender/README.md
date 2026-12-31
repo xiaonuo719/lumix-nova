@@ -105,7 +105,3 @@ bash integration/vm.sh
 - 已有网络接口时可用环境变量 `NOVA_MDNS_ONLY=1` 跳过发送端的 owlyd 查询。上传开始前已结束浏览，传输期间不继续轮询 mDNS。保留原有 `-radio` 供支持 Owly 的 Linux 主机使用。
 - 四个补丁针对 Owly b611c3024924cf9fa20a048dfeaaafd3ce1e39c2。发送时先建立源文件清单，接收端同意后再编码，以两个 128 KiB 队列槽发送分块正文。进度按源文件字节估计，100% 后仍需等待最终响应。可选的 `owly send --file-icon` 接受最多 96 KiB 的 JPEG 缩略图。只在同一次 owly send 进程内按端点核对首次 TLS 证书，不跨独立 browse 进程或重启持久信任。退出码 1 表示 Ask 返回 401 或 403，2 表示其他失败，不自动重试。
 - 在 sender 目录先执行 `bash integration/build-arm.sh` 和 `make test build ble-build`，再按 overlay/README.md 构建图层。执行 `bash integration/package.sh` 生成 0.5 实验包。vm.sh 和 vm419.sh 使用 160 MiB，发送端 /tmp 的 tmpfs 上限为 1536 KiB，接收目录为单独的 tmpfs，测试会核对两张合成 JPEG 的内容。加 `NOVA_OVERLAY=1` 检验按键和图层事件。
-
-## 历史实验
-
-[nova-lite](cmd/nova-lite/README.md) 与 `integration/lite-*` 保留用于回环兼容性复测。原生 AirDrop 发送端无需启动该服务。计划和真机验收见 [PLAN.md](../PLAN.md)。

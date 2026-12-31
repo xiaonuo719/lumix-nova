@@ -4,7 +4,7 @@
 
 ## 模拟范围
 
-- 采用[松下公开源码](https://ospo.panasonic.com/oss/dsc/DC-S5M2X.html)构建 Linux 4.19.124，归档哈希见[两机对照](../../../research/airdrop.md)。[内核配置](../kernel-virt.sh)面向 QEMU virt，使用 GICv3、一个 Cortex-A53 虚拟 CPU、160 MiB RAM。发送端临时目录限 1536 KiB，接收目录另设 32 MiB tmpfs，均在同一虚拟机内。未使用松下原厂根文件系统、RTOS 或量产内核配置。
+- 采用[松下公开源码](https://ospo.panasonic.com/oss/dsc/DC-S5M2X.html)构建 Linux 4.19.124，MC8223X 源码归档 SHA-256 为 `2468af4cfb8fa6e22cca5d2660ea270e14e1cceaa1c63359756aab396b791d67`。[内核配置](../kernel-virt.sh)面向 QEMU virt，使用 GICv3、一个 Cortex-A53 虚拟 CPU、160 MiB RAM。发送端临时目录限 1536 KiB，接收目录另设 32 MiB tmpfs，均在同一虚拟机内。未使用松下原厂根文件系统、RTOS 或量产内核配置。
 - QEMU 无外接网卡或 USB 直通。运行时确认内核未编入 veth。两个网络命名空间各持有一块 [mac80211_hwsim](https://wireless.docs.kernel.org/en/latest/en/users/drivers/mac80211_hwsim.html) 模拟无线网卡。两端运行固定版本的 Owly 无线后端，采用单信道 6 和独占模式。各自的 awdl0 是由 Owly 建立的 TAP。仅允许在模拟驱动和指定客体内核运行测试适配器。
 - [模拟端点](sim_peer.rs)参考 [Owly hwsim 测试](https://github.com/t4t5/owly/blob/b611c3024924cf9fa20a048dfeaaafd3ce1e39c2/crates/owly-radio/tests/hwsim.rs)，使用相同版本的 owly-radio 和 owly-awdl，保留 [MIT 许可](../OWLY-LICENSE)。两端直接调用后端，省去 owlyd 和系统 D-Bus。接收端是 Linux Owly。测试不覆盖 iOS 的发现策略、系统弹窗和照片入库。
 - [伪串口](testdata/uart.go)模拟已初始化的蓝牙控制器，逐项核对 IBS 唤醒、H4 命令顺序和广播载荷，回送完成事件，并检查结束时关闭广播、termios 还原、锁释放。首次会话由脚本在第二轮重试后才启动接收应用。此时底层模拟 AWDL 已经连通，测试无法证明广播能唤醒实体手机。
