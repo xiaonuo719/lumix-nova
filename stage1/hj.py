@@ -6,8 +6,12 @@ import re
 import select
 import struct
 import sys
-import termios
 import time
+
+try:
+    import termios
+except ImportError:  # Windows: no termios; HJShell falls back to serial_win.WinSerial
+    termios = None
 
 LINE_RE = re.compile(r"([0-9a-fA-F]{8,16})\s*:\s*([0-9a-fA-F]{16})\s+([0-9a-fA-F]{16})")
 
@@ -102,8 +106,22 @@ def validate_readonly_cmd(text):
 
 class HJShell:
     def __init__(self, dev="/dev/ttyACM0"):
-        self.fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        self.fd = None
+        self._port = None
         self._original = None
+        if termios is None:
+            # Windows: Win32 COM backend (serial_win), same read-only framing as POSIX.
+            from serial_win import WinSerial, resolve_port
+
+            self._port = WinSerial(resolve_port(dev))
+            try:
+                self._drain()
+                self.cmd("")
+            except BaseException:
+                self.close()
+                raise
+            return
+        self.fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             self._original = termios.tcgetattr(self.fd)
             self._configure()
@@ -126,10 +144,14 @@ class HJShell:
         self.cmd("")
 
     def close(self):
+        port, self._port = self._port, None
+        if port is not None:
+            port.close()
+            return
         if self.fd is not None:
             fd, self.fd = self.fd, None
             try:
-                if self._original is not None:
+                if self._original is not None and termios is not None:
                     termios.tcsetattr(fd, termios.TCSANOW, self._original)
             finally:
                 os.close(fd)
@@ -141,6 +163,14 @@ class HJShell:
         self.close()
 
     def _drain(self, wait=0.02):
+        if self._port is not None:
+            end = time.time() + wait
+            while time.time() < end:
+                if self._port.read():
+                    end = time.time() + wait
+                else:
+                    time.sleep(min(0.005, wait))
+            return
         while select.select([self.fd], [], [], wait)[0]:
             try:
                 if not os.read(self.fd, 65536):
@@ -148,8 +178,22 @@ class HJShell:
             except BlockingIOError:
                 break
 
-    def cmd(self, text, timeout=3.0):
-        validate_readonly_cmd(text)
+    def _xfer(self, text, timeout=3.0):
+        """Send one line and collect reply up to the '>' prompt. No validation here."""
+        if self._port is not None:
+            self._drain(0.005)
+            self._port.write((text + "\r").encode("ascii"))
+            buf = bytearray()
+            end = time.time() + timeout
+            while time.time() < end:
+                chunk = self._port.read()
+                if chunk:
+                    buf += chunk
+                    if buf.endswith(b">"):
+                        break
+                else:
+                    time.sleep(0.01)
+            return buf.decode("utf-8", "replace")
         self._drain(0.005)
         os.write(self.fd, (text + "\r").encode("ascii"))
         buf = bytearray()
@@ -166,6 +210,10 @@ class HJShell:
                 except BlockingIOError:
                     pass
         return buf.decode("utf-8", "replace")
+
+    def cmd(self, text, timeout=3.0):
+        validate_readonly_cmd(text)
+        return self._xfer(text, timeout)
 
     def verify_s5m2x_v27(self):
         ver = self.cmd("version", 2.0)
@@ -646,9 +694,30 @@ def usage():
         "  procs [--all]            Enumerate running Linux user processes via INIT_TASKS_C0\n"
         "  status [--json] [syms]   Combined read-only snapshot (kernel, dmesg, modules, procs, RTOS hooks)\n"
         "  dmesg [syms]             Read Linux dmesg ring buffer (last 120 lines)\n"
-        "  kallsyms <out_path>      Dump live Linux 4.19.124 kallsyms to file",
+        "  kallsyms <out_path>      Dump live Linux 4.19.124 kallsyms to file\n"
+        "Options:\n"
+        "  --dev <path|COMx>        Serial device (default /dev/ttyACM0; on Windows the only USB CDC port)",
         file=sys.stderr,
     )
+
+
+def _extract_dev(args):
+    """Pop --dev <path|COMx> / --dev=<...> from args; returns (dev, remaining args)."""
+    dev = "/dev/ttyACM0"
+    rest = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--dev" and i + 1 < len(args):
+            dev = args[i + 1]
+            i += 2
+            continue
+        if args[i].startswith("--dev="):
+            dev = args[i].split("=", 1)[1]
+            i += 1
+            continue
+        rest.append(args[i])
+        i += 1
+    return dev, rest
 
 
 def main(argv=None):
@@ -664,7 +733,13 @@ def main(argv=None):
         usage()
         return 2
 
-    with HJShell() as hj:
+    dev, args = _extract_dev(args)
+    try:
+        shell = HJShell(dev)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"Failed: {exc}", file=sys.stderr)
+        return 1
+    with shell as hj:
         if action == "identity":
             reply = hj.cmd("version", 2.0)
             if not (re.search(r"\bDC-S5M2X\b", reply) and re.search(r"(?<!\d)0274(?!\d)", reply)):

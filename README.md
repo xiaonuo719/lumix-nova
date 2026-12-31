@@ -6,6 +6,8 @@
 
 > **研发中，暂无可安装的相机版本。** 已验证 Linux 主机向实体 iPhone 投送测试图。S5M2X 机内直发成功记录为 **0**。首个验收机型为国行 DC-S5M2X（MC8223X），固件 2.7（0274），Linux 4.19.124 ARM64。
 
+**2026-12-31 真机进展** · 国行 0274 已有 RAM 写入、回读、还原以及机内命令执行的[实测记录](research/ram-inject-20261231.md)。测试位置的原值已写回，整机重启恢复、独立运行 Nova 和相机无线直发仍未验证。
+
 ## 目标架构
 
 ```mermaid
@@ -18,13 +20,14 @@ flowchart LR
     B --> G["机身进度与取消"]
 ```
 
-图中展示预期流程。相机端的运行、无线连接和按键交互仍需真机验证。
+图中展示预期流程。Nova Send 在相机端的运行、无线连接和按键交互仍需真机验证。
 
 ## 哪些环节已经跑通
 
 | 环节 | 实测环境和结果 | 仍待确认 |
 |---|---|---|
 | [相机只读诊断](research/m3.md) | USB 串口确认 0274，已记录 [Wi-Fi 开启状态](stage1/wifi-recon-snapshot.json) | 机内运行自编应用并安全退出 |
+| [机内 RAM 实验](research/ram-inject-20261231.md) | 真机日志记录了命令执行标记，进程身份为 `uid=0` | 退出和重启后拍照、回放、Wi-Fi 与蓝牙能否正常工作 |
 | [实体 iPhone 接收](sender/integration/m1.md) | NAS 直接调用 Owly，用户确认收到一张 1080×1080 测试图 | 该次未使用 Nova Send，未比对接收文件字节 |
 | [ARM64 发送程序](sender/README.md) | 160 MiB QEMU 4.19 / 6.1，虚拟网络传输 21,896,213 字节合成 JPEG 并逐字节核对 | 机身原图直发、速度及稳定性 |
 | [BLE](sender/ble/) 与 [机身交互](sender/overlay/README.md) | 广播控制已做模拟测试，进度图层与按键原型已在模拟环境验证 | 机身蓝牙、当前照片映射、实体按键与屏幕 |
@@ -32,11 +35,19 @@ flowchart LR
 
 ## 最需要社区帮助的三件事
 
-1. [机内程序运行](docs/issues/runtime.md) · 寻找适用于原厂 0274、无需刷机、支持正常退出的应用运行环境。串口已能核对身份。
-2. [无线硬件兼容性](docs/issues/wireless.md) · 希望获得同款 SDIO 模组的可复核兼容性记录。[radio-gate](radio-gate/README.md) 目前支持能力枚举、离线预演和被动统计，尚不能独立完成全部无线验收。
+1. [机内程序运行](docs/issues/runtime.md) · 寻找适用于原厂 0274、无需刷机、支持正常退出的应用运行环境。已观察到机内命令执行，尚无 Nova 应用的完整启动与退出记录。
+2. [无线硬件兼容性](docs/issues/wireless.md) · 希望获得同款 SDIO 模组的可复核兼容性记录。[radio-gate](radio-gate/README.md) 目前支持能力枚举、离线预演、需显式确认的发送测试和被动统计，尚不能独立完成全部无线验收。
 3. [回放选片](docs/issues/playback.md) · 寻找稳定的只读接口，将屏幕上选中的照片对应到正确的卡槽和 JPEG 文件。
 
 如现有硬件路径被证实不可行，将记录证据并重新评估原生 AirDrop 的可行路径。VividGate Lite 仅提供设计参考。[早期回环实验](sender/cmd/nova-lite/README.md)保留用于追溯，热点相册、实况照片和手机伴侣均不在交付范围内。
+
+## 新增工具与证据
+
+- [stage1](stage1/) 增加 Windows COM 支持。只读身份核验可用 `python stage1\hj.py identity`。默认只自动选择唯一的 USB CDC-ACM 串口，多端口时须明确指定。目录还包含独立的 RAM 实验工具，不能把所有脚本视为只读。
+- [captures](captures/) 包含这次实机的状态、日志和二进制样本。两次采样的模块列表不同，确认 SDIO 驱动绑定仍需设备侧证据。请勿在贡献中附加未经脱敏的抓取内容。
+- [sdfw](sdfw/) 是单独的离线固件重打包研究。远端报告原包无改动往返逐字节一致。未验证在相机上安装或恢复，原厂系统直发的验收不依赖刷机。
+
+[本次同步前的远端说明](https://github.com/xiaonuo719/lumix-nova/blob/720f47a73d7b95d6b53496b0cc20022f1bc4f2e7/README.md)保留工具目录、平台差异和历史测试范围。
 
 ## 无需相机的本地测试
 
@@ -46,7 +57,7 @@ flowchart LR
 # 1. Go 全包单测（含竞态检测：sender、ble、nova-check、nova-lite）
 (cd sender && go test -race -count=1 ./... && go vet ./...)
 
-# 2. stage1 只读诊断与串口恢复单测
+# 2. stage1 离线单测（含串口模拟、恢复和 RAM 工具测试）
 python3 -B -m unittest discover -s stage1 -p "test_*.py" -v
 
 # 3. radio-gate 探测/回滚预演与证据汇总单测

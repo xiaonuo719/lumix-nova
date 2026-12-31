@@ -1,16 +1,20 @@
 import contextlib
 import io
 import os
-import pty
 import select
-import termios
 import threading
 import time
 import unittest
 
-from passive_serial import listen
+try:
+    import pty
+    import termios
+    from passive_serial import listen
+except ImportError:  # Windows: passive_serial needs termios
+    pty = termios = listen = None
 
 
+@unittest.skipIf(pty is None, "POSIX pty/termios required")
 class PassiveSerialTest(unittest.TestCase):
     def test_split_and_silent(self):
         for active in (True, False):

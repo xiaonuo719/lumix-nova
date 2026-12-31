@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Offline unit tests for strictly read-only stage1/hj.py diagnostics (no camera required)."""
 import os
-import pty
-import termios
+try:
+    import pty
+    import termios
+except ImportError:  # Windows: no pty/termios; pty-backed restore test is skipped
+    pty = termios = None
 from unittest import mock
 import struct
 import unittest
@@ -21,6 +24,7 @@ class SerialRestoreTest(unittest.TestCase):
                 self.assertEqual(camera.method_calls, [mock.call.cmd("version", 2.0)])
                 self.assertNotIn("private-id", str(output.call_args_list))
 
+    @unittest.skipIf(pty is None, "POSIX pty/termios required")
     def test_restore_on_close_and_errors(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
