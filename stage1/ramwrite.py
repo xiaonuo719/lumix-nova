@@ -74,7 +74,21 @@ class HJRamShell(hj.HJShell):
 
     def _eq_batch(self, lines, timeout=3.0):
         self._drain(0.005)
-        os.write(self.fd, ("\r".join(lines) + "\r").encode("ascii"))
+        payload = ("\r".join(lines) + "\r").encode("ascii")
+        if self._port is not None:
+            self._port.write(payload)
+            buf = bytearray()
+            end = time.time() + timeout
+            while time.time() < end:
+                chunk = self._port.read()
+                if chunk:
+                    buf += chunk
+                    if buf.count(b">") >= len(lines):
+                        return True
+                else:
+                    time.sleep(0.01)
+            return False
+        os.write(self.fd, payload)
         buf = bytearray()
         end = time.time() + timeout
         while time.time() < end:
@@ -247,7 +261,7 @@ def main(argv=None):
                     f"uploaded {len(data)} bytes ({len(padded)} padded) @ 0x{args.addr:x}; "
                     f"readback FNV-1a 0x{fnv1a32(padded):08x}"
                 )
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, OSError) as exc:
         print(f"Failed: {exc}", file=sys.stderr)
         return 1
     return 0

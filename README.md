@@ -111,6 +111,20 @@ python3 -B -m unittest discover -s radio-gate -p "test_*.py" -v
 python3 -B -m unittest discover -s sdfw/tests -p "test_*.py" -v
 ```
 
+### Windows 下的 stage1 串口工具
+
+`stage1/hj.py`、`stage1/ramwrite.py`、`stage1/dump_dfs.py` 在 Windows 上也可直接使用：`stage1/serial_win.py` 用 `ctypes` 调 Win32 COM API（无额外依赖），与 POSIX 分支共用同一套只读命令校验和 `>` 提示符分帧。
+
+```powershell
+python stage1\hj.py status            # 自动挑选唯一的 USB CDC-ACM 串口（04DA:FFFE）
+python stage1\hj.py status --dev COM5 # 或显式指定 COM 口
+python stage1\dump_dfs.py --out dfs-s5m2x.bin
+```
+
+- 未传 `--dev`（默认值 `/dev/ttyACM0`）时，从 `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` 里只挑 `\Device\USBSER*` 的端口；蓝牙 `BthModem` 串口不会被误选；没有或有多个 USB 串口时报错并提示显式 `--dev`。
+- 端口固定 115200 8N1 原始模式；`stage1/test_serial_win.py` 覆盖了 COM 口选择与分帧逻辑。
+- Windows 上依赖 `pty` / `termios` 的用例会自动跳过（`stage1/passive_serial.py` 仍是 POSIX-only）；真实相机上的握手与 `>` 提示符时序仍需接机验证。
+
 ---
 
 ## 五、安全与免责声明

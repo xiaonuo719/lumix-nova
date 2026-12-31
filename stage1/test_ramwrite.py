@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Offline tests for the fenced RAM write client (pseudo-terminal fake HJ Shell)."""
 import os
-import pty
+try:
+    import pty
+except ImportError:  # Windows: no pty; the pty-backed camera simulator tests are skipped
+    pty = None
 import struct
 import tempfile
 import threading
@@ -134,6 +137,7 @@ class TestFence(unittest.TestCase):
         self.assertEqual(ramwrite.main(["probe", "--addr", hex(ramwrite.FENCE_LO)]), 2)
 
 
+@unittest.skipIf(pty is None, "POSIX pty required")
 class TestOverPty(unittest.TestCase):
     def setUp(self):
         self.master, self.slave = pty.openpty()
